@@ -3,6 +3,12 @@
 What changed in WittyIntegratedFileBrowser, newest first. What changed before it had a repository of its own is in the
 [WittyMediaServer changelog](https://github.com/wittywilla/WittyMediaServer/blob/master/CHANGELOG.md).
 
+## 0.5.0
+
+### What's new
+
+- **Made for WittyMediaServer 0.9.** Module API 6, built with WittyModule 0.6.0, for servers 0.9.0-alpha to 0.9.x. Servers 0.8.x keep the 0.4.x line.
+
 ## 0.4.4
 
 - **Security: Server folders refuses another machine's folder however the path is written.** Some ways of writing such a path weren't recognised, so the server could be asked to open a share on another machine with its own account. Every form is refused now.

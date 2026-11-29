@@ -99,8 +99,17 @@ func placeItems(places []Place) []sdui.Item {
 
 // networkPath is a path naming another machine (\\nas\share, //nas/share): opening one would
 // have the server sign in there, so the page never does.
+// It's read as List reads it (spaces trimmed), and any two slashes of either kind start one:
+// Windows takes \/nas/share and /\nas\share for \\nas\share too, and \\?\UNC\ is one as well.
 func networkPath(p string) bool {
-	return strings.HasPrefix(p, `\\`) || strings.HasPrefix(p, "//")
+	p = strings.TrimSpace(p)
+	isSlash := func(c byte) bool { return c == '/' || c == '\\' }
+	if len(p) >= 2 && isSlash(p[0]) && isSlash(p[1]) {
+		return true
+	}
+	// Whatever else the system's own reading makes a volume of another machine.
+	v := filepath.VolumeName(filepath.Clean(p))
+	return len(v) >= 2 && isSlash(v[0]) && isSlash(v[1])
 }
 
 // folderItems is one folder: where it is, the way up, its folders, then its files.

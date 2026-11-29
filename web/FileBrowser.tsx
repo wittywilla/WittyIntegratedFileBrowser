@@ -150,7 +150,11 @@ export default function FileBrowser({ list: listFolder, onPick, onClose, multipl
     return () => { current = false }
   }, [cur, showHidden, reload, listFolder])
   useEffect(() => {
-    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape' && !editing) onClose() }
+    // A remote's Back closes it as Esc does, so it never reaches the page behind the window.
+    const esc = (e: KeyboardEvent) => {
+      if (editing) return
+      if (e.key === 'Escape' || e.key === 'GoBack' || e.key === 'BrowserBack') { e.preventDefault(); onClose() }
+    }
     window.addEventListener('keydown', esc)
     return () => window.removeEventListener('keydown', esc)
   }, [onClose, editing])
@@ -208,9 +212,10 @@ export default function FileBrowser({ list: listFolder, onPick, onClose, multipl
     const n = rows.length
     if (inList && e.key === 'ArrowDown') { e.preventDefault(); setFocus((i) => Math.max(0, Math.min(n - 1, i + 1))) }
     else if (inList && e.key === 'ArrowUp') { e.preventDefault(); setFocus((i) => Math.max(0, i - 1)) }
-    else if (inList && e.key === 'Enter' && rows[focus]) { e.preventDefault(); open(rows[focus]) }
+    else if (inList && e.key === 'Enter' && rows[focus] && !loading) { e.preventDefault(); open(rows[focus]) }
     else if (inList && e.key === ' ' && rows[focus]?.dir) { e.preventDefault(); toggle(rows[focus].path) }
     else if ((e.key === 'Backspace' || (e.altKey && e.key === 'ArrowLeft')) && upTo != null) { e.preventDefault(); go(upTo) }
+    else if (e.key === 'Backspace' && upTo == null) { e.preventDefault(); onClose() } // nothing above: Back leaves
     else if (e.key === '/' || (e.ctrlKey && e.key === 'f')) { e.preventDefault(); search.current?.focus() }
     else if (e.ctrlKey && e.key === 'l') { e.preventDefault(); setTyped(data?.path || ''); setEditing(true) }
   }
@@ -284,7 +289,7 @@ export default function FileBrowser({ list: listFolder, onPick, onClose, multipl
           <div className="fx-main">
             {cur && (
               <div className="fx-tools">
-                <span className="muted fx-summary" aria-live="polite">{loading ? 'Loading…' : err ? '' : summary.length ? summary.join(' · ') : 'Empty folder'}{data?.truncated ? ' · showing the first 3,000' : ''}</span>
+                <span className="muted fx-summary" aria-live="polite">{loading ? 'Loading…' : err ? '' : summary.length ? summary.join(' · ') : 'Empty folder'}{data?.truncated ? ` · showing the first ${data.entries.length.toLocaleString()}` : ''}</span>
                 <label className="fx-check"><input type="checkbox" checked={showFiles} onChange={(e) => setShowFiles(e.target.checked)} /> Files</label>
                 <label className="fx-check"><input type="checkbox" checked={showHidden} onChange={(e) => setShowHidden(e.target.checked)} /> Hidden</label>
                 <select className="select sm" value={sort} onChange={(e) => setSort(e.target.value as typeof sort)} aria-label="Sort by">
@@ -343,7 +348,7 @@ export default function FileBrowser({ list: listFolder, onPick, onClose, multipl
           <button type="button" className="btn ghost" onClick={onClose}>Cancel</button>
           {picked.length > 0
             ? <button type="button" className="btn primary" onClick={() => finish(picked)}>{picked.length === 1 ? 'Use ticked folder' : `Use ${picked.length} ticked folders`}</button>
-            : <button type="button" className="btn primary" disabled={!data?.path} onClick={() => finish([data!.path])}>Use this folder</button>}
+            : <button type="button" className="btn primary" disabled={!data?.path || loading} onClick={() => finish([data!.path])}>Use this folder</button>}
         </footer>
       </div>
     </div>,

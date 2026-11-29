@@ -3,6 +3,11 @@
 What changed in WittyIntegratedFileBrowser, newest first. What changed before it had a repository of its own is in the
 [WittyMediaServer changelog](https://github.com/wittywilla/WittyMediaServer/blob/master/CHANGELOG.md).
 
+## 0.4.4
+
+- **Security: Server folders refuses another machine's folder however the path is written.** Some ways of writing such a path weren't recognised, so the server could be asked to open a share on another machine with its own account. Every form is refused now.
+- **Folder window:** Use this folder and Enter wait for the next folder to finish loading, instead of acting on the one before. A remote's Back closes the window as Esc does, and Backspace closes it where there's nothing above. The note for a long folder says how many are shown.
+
 ## 0.4.3
 
 - **Updated dependencies:** github.com/wittywilla/wittymodule from 0.5.4 to 0.5.5; actions/setup-go from 7.0.0 to 7.1.0; vite from 8.3.5 to 8.3.8; golang.org/x/sys from 0.49.0 to 0.50.0.

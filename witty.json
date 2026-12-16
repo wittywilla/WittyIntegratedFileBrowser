@@ -1,0 +1,54 @@
+{
+  "$schema": "https://schemas.wittymediaserver.com/module/7/manifest.json",
+  "id": "wittyintegratedfilebrowser",
+  "name": "WittyIntegratedFileBrowser",
+  "version": "0.6.0",
+  "publisher": "wittywilla",
+  "license": "AGPL-3.0-or-later",
+  "repo": "wittywilla/WittyIntegratedFileBrowser",
+  "status": "stable",
+  "api": "7",
+  "server": ">=0.10.0-alpha",
+  "summary": "Choosing a server's folders from any device. Read-only.",
+  "description": "docs/description.md",
+  "categories": [
+    "system"
+  ],
+  "permissions": [
+    {
+      "capability": "files.browse",
+      "why": "Lists the server's folders so an administrator can pick library folders. It never opens files."
+    }
+  ],
+  "processes": {
+    "main": {
+      "run": "on-demand",
+      "idleStop": "2m",
+      "limits": {
+        "memory": "24MB",
+        "cpu": 0.25
+      }
+    }
+  },
+  "build": {
+    "main": {
+      "kind": "rust",
+      "main": "wittyintegratedfilebrowser"
+    }
+  },
+  "routes": "api.json",
+  "ui": {
+    "documents": [
+      "screens.json"
+    ]
+  },
+  "views": {
+    "pick": {
+      "root": "web/dist/pick",
+      "title": "Browse folders",
+      "display": "dialog",
+      "gives": "folders",
+      "fallback": false
+    }
+  }
+}

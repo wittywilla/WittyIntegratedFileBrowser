@@ -3,6 +3,10 @@
 What changed in WittyIntegratedFileBrowser, newest first. What changed before it had a repository of its own is in the
 [WittyMediaServer changelog](https://github.com/wittywilla/WittyMediaServer/blob/master/CHANGELOG.md).
 
+## 0.6.0
+
+**Rewritten for module API 7, with no Go left.** The server's host now lists the folders (the `files.browse` capability); the module keeps a small Rust program for file kinds, disc folders, sizes and what to say about a container. The folder window is the module's view `pick`, a dialog that gives folders, which the server's Browse folders button opens. For WittyMediaServer 0.10.0-alpha and later; servers 0.9.x keep the 0.5.x line. The Server folders page is a screens file.
+
 ## 0.5.0
 
 ### What's new

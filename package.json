@@ -1,30 +1,22 @@
 {
   "name": "@wittywilla/wittyintegratedfilebrowser",
-  "version": "0.5.0",
-  "description": "A folder browser in a window, for choosing folders on another computer from any device: drives, places, path bar, filtering, several folders at once. Read-only.",
+  "version": "0.6.0",
+  "description": "The folder window of WittyIntegratedFileBrowser: a view of module API 7 for choosing folders on the server from any device. Read-only.",
   "license": "AGPL-3.0-or-later",
   "author": "WittyWilla (https://github.com/wittywilla)",
   "type": "module",
-  "main": "./web/index.ts",
-  "exports": {
-    ".": "./web/index.ts"
-  },
   "scripts": {
-    "build:bundle": "node ${WITTYMODULE:-../WittyModule}/kit/web/build-bundle.mjs ."
+    "build": "node scripts/build.mjs",
+    "pretest": "npm run build",
+    "test": "node --experimental-strip-types --test scripts/test-web.mjs web/pick.test.mjs"
   },
-  "files": [
-    "web",
-    "LICENSE",
-    "NOTICE"
-  ],
   "repository": "github:wittywilla/WittyIntegratedFileBrowser",
-  "peerDependencies": {
-    "react": ">=18",
-    "react-dom": ">=18"
-  },
   "devDependencies": {
+    "esbuild": "^0.28.2"
+  },
+  "private": true,
+  "dependencies": {
     "react": "^19.0.0",
-    "react-dom": "^19.0.0",
-    "vite": "^8.3.8"
+    "react-dom": "^19.0.0"
   }
 }

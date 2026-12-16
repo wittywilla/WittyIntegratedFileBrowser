@@ -1,0 +1,165 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "WittyIntegratedFileBrowser",
+    "version": "1.0.0"
+  },
+  "paths": {
+    "/folder": {
+      "get": {
+        "operationId": "browseFolder",
+        "summary": "One folder of the server's computer: its folders, then its files.",
+        "description": "For administrators. Folders come first, then files, each by name; hidden entries only when asked for. Each file has its kind (video, audio, book, disc, subtitle, image, playlist or other) and each folder that holds a DVD or a Blu-ray says so in disc. A path to a file lists the folder that holds it. A folder that can't be read has no entries and a note (denied or empty-mount); in a container the note carries the user and group the server runs as, who owns the folder in the way, and what to say about it. It only reads.",
+        "x-witty-auth": "admin",
+        "parameters": [
+          {
+            "name": "path",
+            "in": "query",
+            "required": true,
+            "description": "The folder's whole path on the server, or a file's. A network path (\\\\nas\\share) is refused.",
+            "schema": { "type": "string", "minLength": 1, "maxLength": 4096 }
+          },
+          {
+            "name": "showHidden",
+            "in": "query",
+            "required": false,
+            "description": "Also list dot-files, dollar-sign folders and the names Windows keeps for itself.",
+            "schema": { "type": "boolean" }
+          },
+          {
+            "name": "maxEntries",
+            "in": "query",
+            "required": false,
+            "description": "The most entries to list: 3000 when left out. Folders are kept before files.",
+            "schema": { "type": "integer", "minimum": 1, "maximum": 20000 }
+          },
+          {
+            "name": "guide",
+            "in": "query",
+            "required": false,
+            "description": "A web address of the guide to a container's user and group, when it isn't the module's own.",
+            "schema": { "type": "string", "maxLength": 400 }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The folder.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Listing" } } }
+          },
+          "400": { "$ref": "#/components/responses/Problem" },
+          "403": { "$ref": "#/components/responses/Problem" },
+          "404": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/places": {
+      "get": {
+        "operationId": "browsePlaces",
+        "summary": "Where to start: the server's drives, with the space left, and its usual folders.",
+        "x-witty-auth": "admin",
+        "responses": {
+          "200": {
+            "description": "The places.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Places" } } }
+          },
+          "403": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    }
+  },
+  "components": {
+    "responses": {
+      "Problem": {
+        "description": "What went wrong.",
+        "content": { "application/problem+json": { "schema": { "$ref": "#/components/schemas/Problem" } } }
+      }
+    },
+    "schemas": {
+      "Problem": {
+        "type": "object",
+        "required": ["title", "status", "code"],
+        "properties": {
+          "type": { "type": "string" },
+          "title": { "type": "string" },
+          "status": { "type": "integer" },
+          "detail": { "type": "string" },
+          "code": { "type": "string" },
+          "fix": { "type": "string" }
+        }
+      },
+      "Place": {
+        "type": "object",
+        "required": ["name", "path", "group"],
+        "properties": {
+          "name": { "type": "string" },
+          "path": { "type": "string" },
+          "group": { "enum": ["drives", "folders"] },
+          "label": { "type": "string", "description": "A drive's label, when it says more than its name." },
+          "free": { "type": "integer", "minimum": 0 },
+          "total": { "type": "integer", "minimum": 0 }
+        }
+      },
+      "Places": {
+        "type": "object",
+        "required": ["places"],
+        "properties": { "places": { "type": "array", "items": { "$ref": "#/components/schemas/Place" } } }
+      },
+      "Entry": {
+        "type": "object",
+        "required": ["name", "path", "dir"],
+        "properties": {
+          "name": { "type": "string" },
+          "path": { "type": "string" },
+          "dir": { "type": "boolean", "description": "A folder, or a link to one." },
+          "kind": { "enum": ["video", "audio", "book", "disc", "subtitle", "image", "playlist", "other"], "description": "For a file." },
+          "disc": { "enum": ["dvd", "bluray"], "description": "For a folder that holds a DVD (VIDEO_TS) or a Blu-ray (BDMV)." },
+          "size": { "type": "integer", "minimum": 0, "description": "Bytes, for a file." },
+          "modified": { "type": "integer", "description": "Unix seconds." },
+          "hidden": { "type": "boolean" }
+        }
+      },
+      "Link": {
+        "type": "object",
+        "required": ["label", "aria", "href"],
+        "properties": { "label": { "type": "string" }, "aria": { "type": "string" }, "href": { "type": "string" } }
+      },
+      "Help": {
+        "type": "object",
+        "required": ["title", "text", "links"],
+        "properties": {
+          "title": { "type": "string" },
+          "text": { "type": "string", "description": "**x** is bold and `x` is code." },
+          "links": { "type": "array", "items": { "$ref": "#/components/schemas/Link" } }
+        }
+      },
+      "Note": {
+        "type": "object",
+        "required": ["why", "folder", "uid", "gid", "ownerUid", "ownerGid", "help"],
+        "properties": {
+          "why": { "enum": ["denied", "empty-mount"] },
+          "folder": { "type": "string", "description": "The folder in the way." },
+          "uid": { "type": "integer" },
+          "gid": { "type": "integer" },
+          "groups": { "type": "array", "items": { "type": "integer" } },
+          "ownerUid": { "type": "integer" },
+          "ownerGid": { "type": "integer" },
+          "help": { "$ref": "#/components/schemas/Help" }
+        }
+      },
+      "Listing": {
+        "type": "object",
+        "required": ["path", "sep", "entries", "counts", "truncated"],
+        "properties": {
+          "path": { "type": "string" },
+          "parent": { "type": "string", "description": "The folder above it. Left out at a drive's root." },
+          "sep": { "type": "string" },
+          "entries": { "type": "array", "items": { "$ref": "#/components/schemas/Entry" } },
+          "counts": { "type": "object", "additionalProperties": { "type": "integer" } },
+          "truncated": { "type": "boolean" },
+          "note": { "enum": ["denied", "empty-mount"] },
+          "access": { "$ref": "#/components/schemas/Note" }
+        }
+      }
+    }
+  }
+}

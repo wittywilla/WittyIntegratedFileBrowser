@@ -7,10 +7,11 @@ import './filebrowser.css'
 
 export type Entry = { name: string; path: string; dir: boolean; kind?: string; disc?: 'dvd' | 'bluray'; size?: number; modified?: number; hidden?: boolean }
 export type Place = { name: string; path: string; group: string; label?: string; free?: number; total?: number }
-// Why a folder can't be read when the server runs in a container (the Go
-// module's Note): the user and group it runs as, and the owner of the folder in
-// the way. A host only sends one from a container.
-export type Note = { why: 'denied' | 'empty-mount'; folder: string; uid: number; gid: number; groups?: number[]; ownerUid: number; ownerGid: number }
+// Why a folder can't be read when the server runs in a container: the user and group it runs as, the
+// owner of the folder in the way, and what to say about it, which the module writes (help). It comes
+// only from a container.
+export type Help = { title: string; text: string; links: { label: string; aria: string; href: string }[] }
+export type Note = { why: 'denied' | 'empty-mount'; folder: string; uid: number; gid: number; groups?: number[]; ownerUid: number; ownerGid: number; help: Help }
 export type Listing = { path: string; parent: string | null; sep: string; entries?: Entry[]; places?: Place[]; counts?: Record<string, number>; truncated?: boolean; access?: Note }
 
 const KIND_ICON: Record<string, React.ReactNode> = {
@@ -33,50 +34,33 @@ const fmtSize = (b?: number) => {
 const rowLabel = (e: Entry) => `${e.name}, ${e.dir ? (e.disc ? `${e.disc === 'dvd' ? 'DVD' : 'Blu-ray'} folder` : 'folder') : (KIND_NAME[e.kind || 'other'] || 'File').toLowerCase()}${!e.dir && e.size != null ? `, ${fmtSize(e.size)}` : ''}`
 const fmtDate = (t?: number) => (t ? new Date(t * 1000).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }) : '')
 
-// The guides to fixing a container's user and group, by where it runs. Plain
-// links: nothing about the folder or the IDs goes in them.
-const FIX_GUIDE = 'https://github.com/wittywilla/WittyMediaServer/blob/master/docs/DOCKER.md'
-const FIX_PLACES: [string, string][] = [
-  ['UGREEN', 'ugreen'], ['Synology', 'synology'], ['QNAP', 'qnap'], ['Unraid', 'unraid'],
-  ['TrueNAS SCALE', 'truenas-scale'], ['Asustor', 'asustor'], ['Linux', 'linux'],
-]
-const ids = (u: number, g: number) => `${u}:${g}`
-// asNote keeps a note only if it is one, as it comes from the host.
+// asNote keeps a note only if it is one, as it comes from the module.
 const asNote = (n: unknown): Note | null => {
   const v = n as Note | null | undefined
-  return v && (v.why === 'denied' || v.why === 'empty-mount') && typeof v.folder === 'string' && v.folder !== '' &&
-    [v.uid, v.gid, v.ownerUid, v.ownerGid].every(Number.isInteger) && (v.groups == null || (Array.isArray(v.groups) && v.groups.every(Number.isInteger))) ? v : null
+  return v && (v.why === 'denied' || v.why === 'empty-mount') && typeof v.help?.title === 'string' && typeof v.help.text === 'string' && Array.isArray(v.help.links) ? v : null
 }
-// The same folder however it's spelled at the end: "/media/nas/" is "/media/nas".
-const samePath = (a: string, b: string) => a.replace(/(.)[\\/]+$/, '$1') === b.replace(/(.)[\\/]+$/, '$1')
 
-// DockerNote says the container's user and group may not match the folder's
-// owner, with the numbers to compare and where to read how to fix it.
-function DockerNote({ note, current, guide }: { note: Note; current?: string; guide: string }) {
-  const runs = ids(note.uid, note.gid), owner = ids(note.ownerUid, note.ownerGid)
-  const name = note.folder.split(/[\\/]/).filter(Boolean).pop() || note.folder
-  const above = !!current && !samePath(note.folder, current)
-  const sameUser = note.uid === note.ownerUid
-  // In the folder's group already: then the group's permissions are what's missing.
-  const sameGroup = note.gid === note.ownerGid || !!note.groups?.includes(note.ownerGid)
-  const what = above ? <><b>{name}</b>, a folder above this one,</> : 'this folder'
+// The module's words have **bold** and `code` in them, and nothing else: they are drawn as elements,
+// never as markup.
+function Marked({ text }: { text: string }) {
+  return <>{text.split(/(\*\*[^*]+\*\*|`[^`]+`)/).map((t, i) => t.startsWith('**') ? <b key={i}>{t.slice(2, -2)}</b> : t.startsWith('`') ? <code key={i}>{t.slice(1, -1)}</code> : t)}</>
+}
+
+// DockerNote says the container's user and group may not match the folder's owner, with the numbers to
+// compare and where to read how to fix it. What it says is the module's.
+function DockerNote({ note }: { note: Note }) {
+  const [first, ...places] = note.help.links
   return (
     <section className="fx-note" aria-labelledby="fx-note-title">
-      <b id="fx-note-title">{note.why === 'empty-mount' ? 'This folder may only look empty' : "The container's user and group may be wrong"}</b>
-      {note.why === 'empty-mount' ? (
-        <p>The server runs in a container as user and group <code>{runs}</code>, and sees nothing in this folder, which belongs to <code>{owner}</code>. If it has files on the NAS, the container may not be allowed to see them, or the drive was mounted after the container started (restarting the container picks it up).</p>
-      ) : sameUser ? (
-        <p>The server runs in a container as user and group <code>{runs}</code>, and owns {above ? <><b>{name}</b>, a folder above this one</> : 'this folder'}, but the folder's permissions don't let it in.</p>
-      ) : sameGroup ? (
-        <p>The server runs in a container as user and group <code>{runs}</code>, and is in the group of {what}{above ? '' : ','} which belongs to <code>{owner}</code>, but the folder doesn't let its group in. Let the group read it on the NAS, or run the container as its owner.</p>
-      ) : (
-        <p>The server runs in a container as user and group <code>{runs}</code>, but {what} belongs to <code>{owner}</code>, so it isn't allowed in.</p>
+      <b id="fx-note-title">{note.help.title}</b>
+      <p><Marked text={note.help.text} /></p>
+      {first && (
+        <p className="fx-note-links">
+          <a href={first.href} target="_blank" rel="noreferrer">{first.label}</a>
+          <span className="muted" aria-hidden="true">On</span>
+          {places.map((l) => <a key={l.href} href={l.href} target="_blank" rel="noreferrer" aria-label={l.aria}>{l.label}</a>)}
+        </p>
       )}
-      <p className="fx-note-links">
-        <a href={`${guide}#user-and-group-ids`} target="_blank" rel="noreferrer">How to fix it</a>
-        <span className="muted" aria-hidden="true">On</span>
-        {FIX_PLACES.map(([label, id]) => <a key={id} href={`${guide}#${id}-user-and-group-ids`} target="_blank" rel="noreferrer" aria-label={`How to fix it on ${label}`}>{label}</a>)}
-      </p>
     </section>
   )
 }
@@ -95,16 +79,14 @@ export type FileBrowserProps = {
   title?: string // default "Browse folders"
   where?: string // after the title, default "on the server"
   groupNames?: Record<string, string> // titles for the host's own place groups
-  // Where the guide to a container's user and group is. When a folder can't be
-  // read in a container, the host says why as the listing's access, or as
+  // When a folder can't be read in a container, the module says why as the listing's access, or as
   // access in the data of the error list rejects with (err.data.access).
-  fixGuide?: string
 }
 
 // FileBrowser: a folder browser in a window. Read-only; it shows the
 // drives, folders and files the host lists. Pick the folder you are in, or
 // tick several folders and use them all.
-export default function FileBrowser({ list: listFolder, onPick, onClose, multiple = true, title = 'Browse folders', where = 'on the server', groupNames = { libraries: 'In your libraries' }, fixGuide = FIX_GUIDE }: FileBrowserProps) {
+export default function FileBrowser({ list: listFolder, onPick, onClose, multiple = true, title = 'Browse folders', where = 'on the server', groupNames = { libraries: 'In your libraries' } }: FileBrowserProps) {
   const [hist, setHist] = useState<{ list: string[]; at: number }>({ list: [''], at: 0 })
   const cur = hist.list[hist.at]
   const [data, setData] = useState<Listing | null>(null)
@@ -246,7 +228,7 @@ export default function FileBrowser({ list: listFolder, onPick, onClose, multipl
             <form className="fx-path editing" onSubmit={(e) => { e.preventDefault(); go(typed.trim()) }}>
               <input className="input" autoFocus value={typed} onChange={(e) => setTyped(e.target.value)} onBlur={() => setEditing(false)}
                 onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); setEditing(false) } }}
-                placeholder="Type a folder, e.g. D:\Movies, /mnt/media or \\NAS\Media" aria-label="Folder path" spellCheck={false} />
+                placeholder="Type a folder, e.g. D:\Movies or /mnt/media" aria-label="Folder path" spellCheck={false} />
             </form>
           ) : (
             <div className="fx-path" ref={pathBar} onClick={(e) => { if (e.target === e.currentTarget) { setTyped(data?.path || ''); setEditing(true) } }} title="Click to type a path (Ctrl+L)">
@@ -298,10 +280,10 @@ export default function FileBrowser({ list: listFolder, onPick, onClose, multipl
               </div>
             )}
             {err && <div className="error" role="alert">{err}</div>}
-            <div className="fx-notes" aria-live="polite">{note && <DockerNote note={note} current={err ? cur : data?.path} guide={fixGuide} />}</div>
+            <div className="fx-notes" aria-live="polite">{note && <DockerNote note={note} />}</div>
             {!cur ? (
               <div className="fx-start">
-                <p className="muted">Pick a drive or folder on the left, or click the path bar and type one. Network folders work too, if the server can reach them (for example <code>\\NAS\Media</code> or <code>/mnt/nas</code>).</p>
+                <p className="muted">Pick a drive or folder on the left, or click the path bar and type one. A folder on another machine can't be opened here: mount it on the server first (for example at <code>/mnt/nas</code>), then pick it.</p>
                 <div className="fx-tiles">
                   {places.filter((p) => p.group === 'drives').map((p) => (
                     <button type="button" key={p.path} className="fx-tile" onClick={() => go(p.path)}>

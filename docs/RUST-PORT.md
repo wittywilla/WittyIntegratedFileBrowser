@@ -1,0 +1,118 @@
+# The Rust port
+
+WittyIntegratedFileBrowser was a Go program (module API 6). It is now a Rust module on module API 7 (`witty.json`, `api.json`, `screens.json`) with no Go left. This file says what became what, which tests prove which behaviour, and what could not be carried over.
+
+One crate: `crates/wittyintegratedfilebrowser` (the module). The server's host now lists the folders (the `files.browse` capability: `listPlaces`, `listFolder`), so the Go `browse.go`, `container.go` and `note_unix.go` are not in the module any more: their behaviour moved to `witty-host` in WittyModule (`crates/witty-host/src/browse.rs`), which is the dev host and the reference for every host. The folder window is the module's view `pick`, a dialog that gives folders.
+
+## Files
+
+- Deleted: every `.go` file, `go.mod`, `go.sum`, `module.json`, `integration.json`, `sdui.json`, the Go kit's workflows (replaced by `witty workflows --force`), `web/index.ts` (the API 5 `register` hook, which claimed nothing) and `web/package.json`.
+- `screens.json` is the old `sdui.json` in the screens format 9, minus the `since` keys and the source `category`. There is no `witty screens check` in the SDK yet (WittyScreens is not merged), so it was checked once by hand with a JSON Schema validator (ajv, draft 2020-12) against `WittyModule-screens/schemas/sdui/9/module-ui.json`: valid. A negative check (a wrong `sdui`) fails, so the check does look. No cargo or npm test runs it: `tests::screens_file_names_what_the_module_answers` checks the file against the module instead.
+- Kept: `web/FileBrowser.tsx`, `web/filebrowser.css`, `web/icons.tsx`, changed as below. `web/witty.js` is the SDK's `sdk/ts/bridge.js`, copied.
+
+## Names: Go to Rust
+
+| Go | Rust |
+|---|---|
+| `browse.go` `List`, `Options`, `Listing`, `Entry` | `listing.rs` `list`; `model.rs`. Folders, sorting, hidden names, links, the limit and a file's path come from the host's `listFolder`; the module reads its pages (500 at a time, up to 3000 entries unless `maxEntries`), counts, sets `kind`, `disc` and `parent`, and keeps the same JSON |
+| `browse.go` `Places`, `PlacesFor` | `listing.rs` `places` over the host's `listPlaces` (drives, label, free, total; usual folders) |
+| `browse.go` `IsHidden` | host: `browse.rs` `hidden_name` |
+| `browse.go` file kinds | `kinds.rs` `file_kind`, `file_icon` |
+| `browse.go` `DiscFolder` | `kinds.rs` `disc_by_name`, `DISC_PARTS`; `listing.rs` `mark_discs` |
+| `networkpath.go` | host: `browse.rs` `is_network` (WM4005) |
+| `container.go` `InContainer` | host: `browse.rs` `Env::in_container` |
+| `note_unix.go` `explain`, mount table, `unescapeMount` | host: `browse.rs` `folder_in`, `in_mount_table`, `unescape_mount`, `is_mount`, `access` (note and `access` of `listFolder`); the words are `help.rs` `explain`, `note` |
+| `note_other.go` | host: the note is only given on Linux |
+| `sdui.go` `Items`, `placeItems`, `folderItems`, `page`, `size` | `sources.rs` `answer`, `place_rows`, `folder_rows`, `page`; `size.rs` |
+| `ui/ui.go` | `screens.json` (static) |
+| `integration.json`, `module.json` | `witty.json` |
+| `cmd/.../main.go` (helper methods `places`, `list`, `access`) | `main.rs`, `routes.rs`: routes `browsePlaces`, `browseFolder`; sources `wittyintegratedfilebrowser.places` and `.folder` |
+| `web/index.ts` `register` | nothing: the window is a view (`views.pick` with `gives: "folders"`) |
+| `web/FileBrowser.tsx` props `list`, `onPick`, `onClose` | `web/main.tsx`, `web/pick.ts`: `list` asks the module's routes through `witty.call`; `onPick` is `witty.close({ folders })`; `onClose` is `witty.close()` |
+
+## Tests: Go to Rust (17 Go, 22 in the module, 9 new in `witty-host`, 7 in `npm test`)
+
+| Go test | Rust test |
+|---|---|
+| `TestList` | `tests::list_folders_first_with_kinds_and_discs`, `tests::every_file_is_counted_once_by_its_kind` (`Options.Kind` has no twin: the module has one classifier) |
+| `TestPlaces` | `tests::places_are_drives_then_usual_folders` |
+| `TestListKeepsFoldersPastTheLimit` | `tests::list_keeps_folders_past_the_limit`, `tests::list_reads_every_page_the_host_gives` |
+| `TestListFollowsLinks` | `tests::list_follows_links` (unix; the stand-in host follows links as `witty-host` does); `witty-host` `hidden_entries_are_left_out_unless_asked_for` |
+| `TestNetworkPathsAreRefusedHoweverWritten` | host: `browse::tests::network_paths_are_refused_however_written`; module: `tests::a_path_is_tidied_and_a_network_path_is_left_to_the_host`, `tests::folder_items` |
+| `TestExplainDenied` | host: `a_folder_that_cannot_be_opened_names_the_user_and_group_in_a_container`; module: `tests::a_folder_the_host_cannot_read_gets_a_note_in_a_container`, `tests::help_says_which_of_five_things_is_wrong` |
+| `TestExplainEmptyMount` | host: `an_empty_mount_point_in_a_container`, `a_folder_of_hidden_entries_is_not_an_empty_mount`; module: the same two module tests |
+| `TestExplainInDocker` | host: `a_container_is_found_by_what_the_host_says`; module: `tests::the_note_has_the_shape_the_window_reads`. The Go test skipped outside a container; these run everywhere (the container and the mount table are given by hand) |
+| `TestUnescapeMount` | host: `the_mount_table_escapes_are_undone` |
+| `TestPlaceItems` | `tests::place_items` |
+| `TestFolderItems` | `tests::folder_items`, `tests::folder_rows_say_what_they_are` |
+| `TestItemsAreWhatEachSourceYields` | `tests::items_are_what_each_source_yields` (reads `screens.json`) |
+| `TestSizeCountsLikeTheServer` | `tests::size_counts_like_the_server` |
+| `FuzzItemsPaging` | `tests::paging_survives_any_limit_and_cursor` (every awkward limit and cursor in a list, no fuzzing engine) |
+| `TestIntegrationFile` | `tests::manifest_matches_the_program` |
+| `TestSDUIFile`, `TestServerReadsIt` (`ui/ui_test.go`) | `tests::screens_file_names_what_the_module_answers` (the Go kit's golden check and validator have no Rust equivalent; see Files) |
+
+New tests with no Go twin:
+
+- module: `files_are_classified_by_their_ending` (IFB-012 had none), `disc_folders_are_found_inside_a_short_listing_only`, `help_links_go_to_the_guide_and_name_no_folder`, `paths_are_tidied_and_parted`.
+- host (`witty-host`): `hidden_names_on_every_system`, `a_file_is_not_a_folder_and_leading_spaces_are_ignored`.
+- SDK: `only_a_dialog_gives_something`, `bridge_messages`, `the_hello_answer_carries_what_opened_the_view`, `a_view_that_gives_folders_closes_with_paths`, and Studio's page test (`close` result and params).
+- web (`npm test`): `scripts/test-web.mjs` (4: the view builds into the folder `witty.json` names, the page holds nothing a view may not load, the view is a dialog that gives folders, every route called is documented as admin only, the bridge is the SDK's) and `web/pick.test.mjs` (3: what the window is given, the start, a folder that can't be opened).
+
+The Go repo had no web tests. The folder window's behaviour (IFB-019 to 032) is the same React component and is still not tested in a browser.
+
+## Parity rows
+
+"Full" means a Rust test checks the behaviour the row names. "Partly" says what is not proven.
+
+| Row | State | Rust tests |
+|---|---|---|
+| IFB-001 | partly: the page's file and its sources are checked, the drawing is not (and is the apps') | `screens_file_names_what_the_module_answers` |
+| IFB-002 | full | `place_items`, `paging_survives_any_limit_and_cursor` |
+| IFB-003 | full for the preset's file; the gallery is the server's | `screens_file_names_what_the_module_answers` |
+| IFB-004 | full | `folder_items`, `a_folder_the_host_cannot_read_gets_a_note_in_a_container` |
+| IFB-005 | full | `folder_items`, `folder_rows_say_what_they_are` |
+| IFB-006 | full (host and module) | host `network_paths_are_refused_however_written`; `a_path_is_tidied_and_a_network_path_is_left_to_the_host`, `folder_items` |
+| IFB-007 | partly: no helper call; `home` is the host's, which knows the usual folders itself | `places_are_drives_then_usual_folders`, `place_items` |
+| IFB-008 | partly: discovery is `witty-host`'s `places()`, which has no test of its own (it reads the real machine) | `places_are_drives_then_usual_folders` (the mapping) |
+| IFB-009 | full for the sorting, limit, paging and file paths as far as the host's page of 500 goes | `list_folders_first_with_kinds_and_discs`, `list_keeps_folders_past_the_limit`, `list_reads_every_page_the_host_gives`, host `a_file_is_not_a_folder_and_leading_spaces_are_ignored` |
+| IFB-010 | partly: a folder holding a disc is found by looking for `VIDEO_TS` or `BDMV` inside it only in listings of at most 100 folders (Go looked in every one) | `list_follows_links`, `disc_folders_are_found_inside_a_short_listing_only` |
+| IFB-011 | full | host `hidden_names_on_every_system`, `hidden_entries_are_left_out_unless_asked_for`; `list_folders_first_with_kinds_and_discs` |
+| IFB-012 | full | `files_are_classified_by_their_ending` |
+| IFB-013 | full | `size_counts_like_the_server` |
+| IFB-014 | full | `paging_survives_any_limit_and_cursor` |
+| IFB-015 | full | `items_are_what_each_source_yields` |
+| IFB-016 | full | host `a_folder_that_cannot_be_opened_names_the_user_and_group_in_a_container`, `an_empty_mount_point_in_a_container`; `a_folder_the_host_cannot_read_gets_a_note_in_a_container`, `help_says_which_of_five_things_is_wrong` |
+| IFB-017 | full | host `a_container_is_found_by_what_the_host_says` |
+| IFB-018 | full | host `an_empty_mount_point_in_a_container`, `the_mount_table_escapes_are_undone`, `a_folder_of_hidden_entries_is_not_an_empty_mount` |
+| IFB-019 | partly: the window is the same component, opened as a dialog view; its props are `witty.params`; checked without a browser | `pick.test.mjs`, `test-web.mjs`, Studio's page test for `close` |
+| IFB-020 | partly: no browser test | none |
+| IFB-021 | partly: no browser test | none |
+| IFB-022 | partly: no browser test; the hint no longer offers `\\NAS\Media` (the host refuses it) | none |
+| IFB-023 | partly: no browser test | none |
+| IFB-024 | partly: no browser test | none |
+| IFB-025 | partly: `showHidden` reaches the route | `test-web.mjs` (the parameter is documented) |
+| IFB-026 | partly: no browser test | none |
+| IFB-027 | partly: the result is `witty.close({ folders })`, checked as a message; the ticking is not | `a_view_that_gives_folders_closes_with_paths` (SDK) |
+| IFB-028 | partly: no browser test | none |
+| IFB-029 | partly: no browser test | none |
+| IFB-030 | full for the words (now the module's); the drawing is not tested | `help_says_which_of_five_things_is_wrong` |
+| IFB-031 | full | `help_links_go_to_the_guide_and_name_no_folder` |
+| IFB-032 | partly: no browser test | none |
+| IFB-033 | full | `manifest_matches_the_program`, `witty check --strict` |
+| IFB-034 | partly: now two routes and two sources; `witty test` starts the real process; no cargo test does | `witty test`, `manifest_matches_the_program` |
+| IFB-035 | full: the note is in the listing | `a_folder_the_host_cannot_read_gets_a_note_in_a_container` |
+| IFB-036 | full by removal: there is no `register`; the Browse folders button finds the view | `manifest_matches_the_program` |
+| IFB-037 | partly: the module builds for host, `x86_64-pc-windows-msvc` and `x86_64-unknown-linux-gnu` under clippy; arm and BSD targets and an actual run elsewhere are not tried | clippy on three targets |
+| IFB-038 | full: the one capability lists folders and never opens a file; the module calls only `listPlaces` and `listFolder` | `manifest_matches_the_program` |
+
+## Gaps
+
+- **Disc folders** are marked by name (`VIDEO_TS`, `BDMV`, as Go did) and by looking inside, but only in a listing of at most 100 folders: a listing of hundreds would be hundreds of host calls. Go looked in every folder. A disc folder in a very large folder is not marked.
+- **Entry order and `hidden` flag** are the host's. The module trusts the host's sorting (folders first, case-insensitive).
+- **A file's path** lists the folder holding it. The host answers WM4006 (a new code) and the module asks for the parent; that is one more call than Go.
+- **`access`** is given by the host only inside a container on Linux, as before.
+- **Network folders.** The old window hint said they work if the server can reach them; the host refuses them (Go already did, in the Server folders page). The hint now says to mount them.
+- **The window is not tested in a browser** (IFB-019 to 032), as before.
+- **`screens.json`** is not validated by a repeatable test (see Files).
+- **No container run.** The Docker check in `docs/TESTING.md` was not run.
+- **Cargo.lock** was made with a local patch to the SDK checkout; it must be regenerated once the SDK commit is on `sdk/witty-0.10`.

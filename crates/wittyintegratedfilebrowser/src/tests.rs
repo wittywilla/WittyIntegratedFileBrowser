@@ -99,8 +99,14 @@ fn make(root: &Path, p: &str, dir: bool) {
     }
 }
 
+/// The temporary folder as a person would type it. On Windows, canonicalize gives the verbatim form
+/// (`\\?\C:\...`), which starts with two slashes and is refused like a network path, as in 0.9.
 fn root(t: &tempfile::TempDir) -> String {
-    t.path().canonicalize().unwrap().to_string_lossy().into_owned()
+    let p = t.path().canonicalize().unwrap().to_string_lossy().into_owned();
+    match p.strip_prefix(r"\\?\") {
+        Some(local) if !local.starts_with("UNC") => local.to_owned(),
+        _ => p,
+    }
 }
 
 async fn list(fs: &Fs, path: &str, hidden: bool, max: usize) -> Result<Listing, Problem> {

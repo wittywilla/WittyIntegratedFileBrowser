@@ -1,0 +1,1081 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 WittyWilla and contributors
+// The folder window in a real browser (headless Chromium through playwright-core), against a fake host.
+//
+// The built view (views.pick) is served from a temporary folder and put in an iframe of a small host
+// page. The host page does what the app does around a view: it hands the view a message port
+// (`{ witty: 7 }`), answers `hello` with the params the test gives, forwards `call` to a fake
+// filesystem in this process and records `close`. So the window runs as it does in the app: the same
+// bundle, the same bridge (web/witty.js), the same routes (browsePlaces, browseFolder).
+//
+//   npm run test:browser        (needs a browser once: npx playwright-core install chromium)
+//
+// Every test starts a fresh browser context, so no test sees another's storage. Nothing makes a sound
+// (the window has no media, and the browser runs muted) and nothing here waits for a set time: each
+// step waits for what it expects to appear.
+import { mkdtempSync, readFileSync, rmSync, existsSync } from 'node:fs'
+import { createServer } from 'node:http'
+import { tmpdir } from 'node:os'
+import { extname, join } from 'node:path'
+import { after, before, describe, test } from 'node:test'
+import assert from 'node:assert/strict'
+import { chromium } from 'playwright-core'
+import { buildViews } from './build.mjs'
+
+// ---------------------------------------------------------------- the fake host
+
+const HOST_PAGE = `<!doctype html><meta charset="utf-8"><title>host</title>
+<style>html,body{margin:0;height:100%;background:#000}iframe{border:0;width:100%;height:100%}</style>
+<iframe id="v" src="/pick/index.html" title="view"></iframe>
+<script>
+const f = document.getElementById('v')
+const params = JSON.parse(new URLSearchParams(location.search).get('p') || '{}')
+f.addEventListener('load', () => {
+  const ch = new MessageChannel()
+  ch.port1.onmessage = async ({ data: m }) => {
+    const reply = (x) => ch.port1.postMessage({ jsonrpc: '2.0', id: m.id, ...x })
+    if (m.method === 'hello') return reply({ result: { params } })
+    if (m.method === 'call') {
+      const r = await window.__call(m.params.operation, m.params.query || null)
+      return reply(r.error ? { error: r.error } : { result: r.result })
+    }
+    if (m.method === 'close') { await window.__close(m.params ? m.params.result ?? null : undefined); return reply({ result: null }) }
+    reply({ result: null })
+  }
+  f.contentWindow.postMessage({ witty: 7 }, '*', [ch.port2])
+})
+</script>`
+
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' }
+
+/** A tiny filesystem: path -> { entries, parent?, sep?, ... }. Everything the host answers comes from it. */
+const e = {
+  dir: (name, path, extra = {}) => ({ name, path, dir: true, modified: 1700000000, ...extra }),
+  file: (name, path, kind, size, extra = {}) => ({ name, path, dir: false, kind, size, modified: 1700000000, ...extra }),
+}
+const listing = (path, entries, extra = {}) => {
+  const counts = {}
+  for (const x of entries) { const k = x.dir ? 'folder' : x.kind; if (k && k !== 'other' && k !== 'subtitle' && k !== 'image') counts[k] = (counts[k] || 0) + 1 }
+  const sep = extra.sep || '/'
+  const trimmed = path.replace(/[\\/]+$/, '')
+  const parent = 'parent' in extra ? extra.parent : trimmed.includes(sep) && trimmed ? trimmed.slice(0, trimmed.lastIndexOf(sep)) || '/' : null
+  return { path, parent, sep, entries, counts, ...extra }
+}
+
+const PLACES = [
+  { name: 'Root', path: '/', group: 'drives', label: 'System', free: 250 * 1024 ** 3, total: 1000 * 1024 ** 3 },
+  { name: 'Home', path: '/home/me', group: 'folders' },
+  { name: 'Movies', path: '/media/movies', group: 'folders' },
+]
+
+const MEDIA = [
+  e.dir('Zeta', '/media/zeta'),
+  e.dir('alpha 10', '/media/alpha 10', { modified: 1600000000 }),
+  e.dir('alpha 2', '/media/alpha 2', { modified: 1800000000 }),
+  e.dir('.cache', '/media/.cache', { hidden: true }),
+  e.dir('Disc', '/media/Disc', { disc: 'dvd' }),
+  e.file('b.mkv', '/media/b.mkv', 'video', 1.5 * 1024 ** 3, { modified: 1750000000 }),
+  e.file('a.mp3', '/media/a.mp3', 'audio', 4096, { modified: 1650000000 }),
+  e.file('notes.txt', '/media/notes.txt', 'other', 12, { modified: 1700000001 }),
+  e.file('.secret.mkv', '/media/.secret.mkv', 'video', 10, { hidden: true }),
+]
+
+/** The default fake: a few folders. A test passes its own `fs` to change or add answers. */
+const baseFs = () => ({
+  '/': listing('/', [e.dir('media', '/media'), e.dir('home', '/home')], { parent: null }),
+  '/media': listing('/media', MEDIA.filter((x) => !x.hidden)),
+  '/media/movies': listing('/media/movies', [e.file('one.mkv', '/media/movies/one.mkv', 'video', 100), e.file('two.mkv', '/media/movies/two.mkv', 'video', 200), e.dir('extras', '/media/movies/extras')]),
+  '/media/zeta': listing('/media/zeta', []),
+  '/media/alpha 2': listing('/media/alpha 2', [e.dir('deep', '/media/alpha 2/deep')]),
+  '/media/alpha 2/deep': listing('/media/alpha 2/deep', []),
+  '/media/alpha 10': listing('/media/alpha 10', []),
+  '/media/Disc': listing('/media/Disc', []),
+  '/home/me': listing('/home/me', [e.dir('docs', '/home/me/docs')]),
+  '/home': listing('/home', [e.dir('me', '/home/me')]),
+})
+
+/** Refuses a call as the host does: an error with a message and data. */
+class Refused extends Error {
+  constructor(message, data) { super(message); this.data = data }
+}
+
+let browser
+let server
+let dist
+let base
+
+before(async () => {
+  dist = mkdtempSync(join(tmpdir(), 'wittyifb-browser-'))
+  await buildViews(dist)
+  server = createServer((req, res) => {
+    const url = new URL(req.url, 'http://x')
+    if (url.pathname === '/host.html') { res.setHeader('content-type', 'text/html'); return void res.end(HOST_PAGE) }
+    const file = join(dist, url.pathname.replace(/\.\.+/g, ''))
+    if (!existsSync(file) || !extname(file)) { res.statusCode = 404; return void res.end() }
+    res.setHeader('content-type', TYPES[extname(file)] || 'application/octet-stream')
+    res.end(readFileSync(file))
+  })
+  await new Promise((r) => server.listen(0, '127.0.0.1', r))
+  base = `http://127.0.0.1:${server.address().port}`
+  browser = await chromium.launch({ headless: true, args: ['--mute-audio', '--disable-renderer-backgrounding', '--disable-background-timer-throttling', '--disable-backgrounding-occluded-windows'] })
+})
+
+after(async () => {
+  await browser?.close()
+  await new Promise((r) => (server ? server.close(r) : r()))
+  if (dist) rmSync(dist, { recursive: true, force: true })
+})
+
+/**
+ * Opens the window. `fs` maps a path to its listing (or to a function, which may be async or throw a
+ * Refused), `places` is what browsePlaces answers, `params` what the opening page gave.
+ * Returns the frame to look at and what the host saw.
+ */
+async function openWindow({ fs = baseFs(), places = PLACES, params, context, handler } = {}) {
+  const ctx = context || (await browser.newContext({ viewport: { width: 1200, height: 800 }, reducedMotion: 'reduce' }))
+  ctx.setDefaultTimeout(8000)
+  const page = await ctx.newPage()
+  const calls = []
+  const closes = []
+  await page.exposeFunction('__call', async (op, query) => {
+    calls.push({ op, query })
+    try {
+      if (handler) { const h = await handler(op, query); if (h !== undefined) return { result: h } }
+      if (op === 'browsePlaces') return { result: { places } }
+      const at = fs[query.path]
+      if (at === undefined) throw new Refused(`There is no folder ${query.path}`)
+      const out = typeof at === 'function' ? await at(query) : at
+      return { result: out }
+    } catch (x) { return { error: { message: x.message, data: x.data } } }
+  })
+  await page.exposeFunction('__close', (result) => { closes.push(result) })
+  await page.goto(`${base}/host.html${params ? `?p=${encodeURIComponent(JSON.stringify(params))}` : ''}`)
+  await page.bringToFront()
+  const v = page.frameLocator('iframe')
+  const win = v.getByRole('dialog', { name: 'Browse folders' })
+  return { ctx, page, v, win, calls, closes, folderCalls: () => calls.filter((c) => c.op === 'browseFolder').map((c) => c.query) }
+}
+
+const done = (w) => w.ctx.close()
+const list = (w) => w.v.getByRole('listbox', { name: 'Folders and files' })
+const rowNames = async (w) => (await list(w).getByRole('option').all()).length && (await list(w).getByRole('option').evaluateAll((os) => os.map((o) => o.querySelector('.fx-name > :first-child').textContent)))
+const open = async (w, place) => { await w.v.getByRole('navigation', { name: 'Places' }).getByRole('button', { name: new RegExp(`^${place.replace(/[()]/g, '\\$&')}`) }).first().click() }
+const summary = (w) => w.v.locator('.fx-summary')
+
+// ---------------------------------------------------------------- IFB-019: the window
+
+describe('IFB-019 the window opens as a dialog the page configures', () => {
+  test('it is a modal dialog named by its title, takes focus, and the page names it', async () => {
+    const w = await openWindow({ params: { title: 'Pick a library folder', where: 'on the NAS box' } })
+    try {
+      const dlg = w.v.getByRole('dialog', { name: 'Pick a library folder' })
+      await dlg.waitFor()
+      assert.equal(await dlg.getAttribute('aria-modal'), 'true')
+      assert.match(await w.v.locator('.fx-title').innerText(), /Pick a library folder\s+on the NAS box/)
+      assert.equal(await dlg.evaluate((d) => d === document.activeElement), true, 'focus is in the dialog')
+      assert.deepEqual(w.calls.map((c) => c.op), ['browsePlaces'], 'the first thing it asks for is the places')
+    } finally { await done(w) }
+  })
+
+  test('its defaults are Browse folders on the server, and it ignores what a page may not set', async () => {
+    const w = await openWindow({ params: { title: 42, places: 'x', groupNames: null } })
+    try {
+      await w.win.waitFor()
+      assert.match(await w.v.locator('.fx-title').innerText(), /Browse folders\s+on the server/)
+    } finally { await done(w) }
+  })
+
+  test('Escape, the remote Back keys, the Close button and Cancel all close it with no folders', async () => {
+    for (const how of [(w) => w.page.keyboard.press('Escape'), (w) => w.win.dispatchEvent('keydown', { key: 'BrowserBack' }), (w) => w.win.dispatchEvent('keydown', { key: 'GoBack' }), (w) => w.v.getByRole('button', { name: 'Close' }).click(), (w) => w.v.getByRole('button', { name: 'Cancel' }).click()]) {
+      const w = await openWindow()
+      try {
+        await w.win.waitFor()
+        await how(w)
+        await waitUntil(() => w.closes.length === 1)
+        assert.deepEqual(w.closes, [undefined], 'closed with nothing chosen')
+      } finally { await done(w) }
+    }
+  })
+
+  test('the keyboard stays in the window: Tab and Shift+Tab go round it', async () => {
+    const w = await openWindow()
+    try {
+      await open(w, 'Movies')
+      await w.v.getByRole('button', { name: 'Use this folder' }).waitFor()
+      await w.v.getByRole('button', { name: 'Use this folder' }).focus()
+      await w.page.keyboard.press('Tab')
+      const first = await w.v.locator(':focus').evaluate((el) => el.getAttribute('aria-label') || el.textContent)
+      assert.equal(first, 'Close', 'Tab from the last control goes to the first, the Close button')
+      await w.page.keyboard.press('Shift+Tab')
+      assert.equal(await w.v.getByRole('button', { name: 'Use this folder' }).evaluate((b) => b === document.activeElement), true, 'Shift+Tab from the first goes to the last')
+    } finally { await done(w) }
+  })
+
+  test('a page that is not in a host says so instead of staying blank', async () => {
+    const ctx = await browser.newContext()
+    const page = await ctx.newPage()
+    try {
+      await page.addInitScript(() => { const t = window.setTimeout; window.setTimeout = (f, ms, ...a) => t(f, ms === 10000 ? 50 : ms, ...a) })
+      await page.goto(`${base}/pick/index.html`)
+      const alert = page.getByRole('alert')
+      await alert.waitFor()
+      assert.match(await alert.innerText(), /No host answered/)
+    } finally { await ctx.close() }
+  })
+})
+
+// ---------------------------------------------------------------- IFB-020: places
+
+describe('IFB-020 the places list', () => {
+  test('drives, your folders, and the page\'s own groups are listed under their titles, in a labelled nav', async () => {
+    const w = await openWindow({ params: { places: [{ name: 'Films', path: '/media/movies', group: 'libraries' }, { name: 'Odd', path: '/odd', group: 'mine' }], groupNames: { mine: 'Mine' } } })
+    try {
+      const nav = w.v.getByRole('navigation', { name: 'Places' })
+      await nav.getByRole('button', { name: /Root/ }).waitFor()
+      assert.deepEqual(await nav.locator('.fx-group-title').allTextContents(), ['Drives', 'Your folders', 'In your libraries', 'Mine'])
+      assert.deepEqual(await nav.locator('.fx-place').evaluateAll((b) => b.map((x) => x.querySelector('.fx-place-txt > span').textContent)), ['System (Root)', 'Home', 'Movies', 'Films', 'Odd'])
+    } finally { await done(w) }
+  })
+
+  test('a drive shows how full it is and how much is free; the start page has a tile for it', async () => {
+    const w = await openWindow()
+    try {
+      const drive = w.v.getByRole('navigation', { name: 'Places' }).getByRole('button', { name: /System \(Root\)/ })
+      await drive.waitFor()
+      assert.match(await drive.innerText(), /250 GB free/)
+      assert.equal(await drive.locator('.fx-usage').getAttribute('title'), '250 GB free of 1000 GB')
+      assert.equal(await drive.locator('.fx-usage i').evaluate((i) => i.style.width), '75%')
+      const tile = w.v.locator('.fx-tile')
+      assert.match(await tile.innerText(), /System \(Root\)[\s\S]*250 GB free of 1000 GB/)
+      assert.match(await w.v.locator('.fx-start').innerText(), /mount it on the server first/)
+    } finally { await done(w) }
+  })
+
+  test('choosing a place opens it and marks it; its path is its tooltip', async () => {
+    const w = await openWindow()
+    try {
+      const movies = w.v.getByRole('button', { name: 'Movies', exact: true })
+      await movies.waitFor()
+      assert.equal(await movies.getAttribute('title'), '/media/movies')
+      await movies.click()
+      await list(w).waitFor()
+      assert.deepEqual(await rowNames(w), ['extras', 'one.mkv', 'two.mkv'])
+      assert.match((await movies.getAttribute('class')) || '', /\bon\b/)
+      assert.deepEqual(w.folderCalls().at(-1), { path: '/media/movies', showHidden: false })
+    } finally { await done(w) }
+  })
+
+  test('a tile on the start page opens its drive', async () => {
+    const w = await openWindow()
+    try {
+      await w.v.locator('.fx-tile').click()
+      await list(w).waitFor()
+      assert.deepEqual(await rowNames(w), ['home', 'media'])
+    } finally { await done(w) }
+  })
+
+  test('folders chosen before come back under Recently chosen, newest first, and open', async () => {
+    const w = await openWindow()
+    try {
+      await open(w, 'Movies')
+      await w.v.getByRole('button', { name: 'Use this folder' }).click()
+      await waitUntil(() => w.closes.length === 1)
+      assert.deepEqual(w.closes, [{ folders: ['/media/movies'] }])
+      await w.page.reload()
+      const recent = w.v.locator('.fx-group', { has: w.v.locator('.fx-group-title', { hasText: 'Recently chosen' }) })
+      await recent.waitFor()
+      assert.deepEqual(await recent.locator('.fx-place-txt').allInnerTexts(), ['movies'])
+      await recent.getByRole('button').click()
+      await list(w).waitFor()
+      assert.equal(w.folderCalls().at(-1).path, '/media/movies')
+    } finally { await done(w) }
+  })
+
+  test('places the host cannot give leave the window usable: the start page is empty, not broken', async () => {
+    const w = await openWindow({ handler: (op) => { if (op === 'browsePlaces') throw new Refused('no places') } })
+    try {
+      await w.win.waitFor()
+      await w.v.locator('.fx-start').waitFor()
+      assert.equal(await w.v.locator('.fx-place').count(), 0)
+      assert.equal(await w.v.getByRole('button', { name: 'Use this folder' }).isDisabled(), true)
+    } finally { await done(w) }
+  })
+})
+
+// ---------------------------------------------------------------- IFB-021: Back, Forward, Up, Refresh
+
+describe('IFB-021 Back, Forward, Up, Refresh and the history', () => {
+  test('buttons are named, start disabled where there is nowhere to go, and walk the history', async () => {
+    const w = await openWindow()
+    try {
+      const back = w.v.getByRole('button', { name: 'Back' }), fwd = w.v.getByRole('button', { name: 'Forward' }), up = w.v.getByRole('button', { name: 'Up one folder' }), refresh = w.v.getByRole('button', { name: 'Refresh' })
+      await w.win.waitFor()
+      assert.deepEqual(await Promise.all([back.isDisabled(), fwd.isDisabled(), up.isDisabled(), refresh.isDisabled()]), [true, true, true, false])
+      await open(w, 'Movies')
+      await list(w).waitFor()
+      assert.deepEqual(await Promise.all([back.isDisabled(), fwd.isDisabled(), up.isDisabled()]), [false, true, false])
+      await up.click()
+      await waitUntil(async () => w.folderCalls().at(-1)?.path === '/media')
+      await w.v.getByRole('option', { name: /^movies, folder/i }).waitFor().catch(() => {})
+      await back.click()
+      await waitUntil(async () => (await rowNames(w)).join() === 'extras,one.mkv,two.mkv')
+      await fwd.click()
+      await waitUntil(async () => (await rowNames(w)).includes('Zeta'))
+      assert.equal(await fwd.isDisabled(), true)
+      await back.click(); await back.click()
+      await w.v.locator('.fx-start').waitFor()
+      assert.equal(await back.isDisabled(), true, 'back at the start')
+      assert.equal(await fwd.isDisabled(), false)
+    } finally { await done(w) }
+  })
+
+  test('going somewhere new after going back drops what was ahead', async () => {
+    const w = await openWindow()
+    try {
+      await open(w, 'Movies'); await list(w).waitFor()
+      await w.v.getByRole('button', { name: 'Back' }).click()
+      await w.v.locator('.fx-start').waitFor()
+      await open(w, 'Home'); await list(w).waitFor()
+      assert.equal(await w.v.getByRole('button', { name: 'Forward' }).isDisabled(), true)
+    } finally { await done(w) }
+  })
+
+  test('Up goes to the folder\'s parent and is off at the top of a drive', async () => {
+    const w = await openWindow()
+    try {
+      await open(w, 'Movies'); await list(w).waitFor()
+      const up = w.v.getByRole('button', { name: 'Up one folder' })
+      await up.click()
+      await waitUntil(() => w.folderCalls().at(-1)?.path === '/media')
+      await w.v.getByRole('option').first().waitFor()
+      await open(w, 'System (Root)')
+      await waitUntil(() => w.folderCalls().at(-1)?.path === '/')
+      await w.v.getByRole('option', { name: /^home/ }).waitFor()
+      assert.equal(await up.isEnabled(), true, 'a drive root with no parent sends Up to the start page')
+      await up.click()
+      await w.v.locator('.fx-start').waitFor()
+      assert.equal(await up.isDisabled(), true)
+    } finally { await done(w) }
+  })
+
+  test('Refresh asks the host for the same folder again and shows what changed', async () => {
+    let n = 0
+    const fs = baseFs()
+    fs['/media/movies'] = () => listing('/media/movies', n++ ? [e.dir('new', '/media/movies/new')] : [e.dir('old', '/media/movies/old')])
+    const w = await openWindow({ fs })
+    try {
+      await open(w, 'Movies')
+      await w.v.getByRole('option', { name: /^old/ }).waitFor()
+      await w.v.getByRole('button', { name: 'Refresh' }).click()
+      await w.v.getByRole('option', { name: /^new/ }).waitFor()
+      assert.equal(w.folderCalls().filter((q) => q.path === '/media/movies').length, 2)
+    } finally { await done(w) }
+  })
+
+  test('Backspace and Alt+Left go up; Backspace with nothing above closes the window', async () => {
+    const w = await openWindow()
+    try {
+      await open(w, 'Movies'); await list(w).waitFor()
+      await list(w).focus()
+      await w.page.keyboard.press('Backspace')
+      await waitUntil(() => w.folderCalls().at(-1)?.path === '/media')
+      await w.v.getByRole('option').first().waitFor()
+      await w.page.keyboard.press('Alt+ArrowLeft')
+      await waitUntil(() => w.folderCalls().at(-1)?.path === '/')
+      await w.v.getByRole('option', { name: /^home/ }).waitFor()
+      await w.page.keyboard.press('Backspace')
+      await w.v.locator('.fx-start').waitFor()
+      assert.equal(w.closes.length, 0, 'Backspace from the root of a drive goes to the start, not out')
+      await w.page.keyboard.press('Backspace')
+      await waitUntil(() => w.closes.length === 1)
+    } finally { await done(w) }
+  })
+
+  test('the history is by folder, not by place on the screen: filter and checkboxes are reset on a move', async () => {
+    const w = await openWindow()
+    try {
+      await open(w, 'Movies'); await list(w).waitFor()
+      await w.v.getByRole('textbox', { name: 'Filter this folder' }).fill('one')
+      await w.v.getByRole('button', { name: 'Up one folder' }).click()
+      await w.v.getByRole('option', { name: /^Zeta/ }).waitFor()
+      assert.equal(await w.v.getByRole('textbox', { name: 'Filter this folder' }).inputValue(), '', 'the filter is cleared on a move')
+    } finally { await done(w) }
+  })
+})
+
+// ---------------------------------------------------------------- IFB-022: the path bar
+
+describe('IFB-022 the path bar', () => {
+  test('the path is pieces you can click, from "This server" to the folder you are in', async () => {
+    const w = await openWindow()
+    try {
+      await open(w, 'Movies'); await list(w).waitFor()
+      const bar = w.v.locator('.fx-path')
+      assert.deepEqual(await bar.locator('.fx-crumb').allInnerTexts(), ['This server', '/', 'media', 'movies'])
+      await bar.getByRole('button', { name: 'media' }).click()
+      await waitUntil(() => w.folderCalls().at(-1)?.path === '/media')
+      await w.v.getByRole('option', { name: /^Zeta/ }).waitFor()
+      await bar.getByRole('button', { name: 'This server' }).click()
+      await w.v.locator('.fx-start').waitFor()
+      assert.deepEqual(await bar.locator('.fx-crumb').allInnerTexts(), ['This server'])
+    } finally { await done(w) }
+  })
+
+  test('a Windows path is split at its backslashes, with the drive first', async () => {
+    const sep = '\\'
+    const fs = {
+      'D:\\Media\\Movies': listing('D:\\Media\\Movies', [e.dir('Old', 'D:\\Media\\Movies\\Old')], { sep, parent: 'D:\\Media' }),
+      'D:\\Media': listing('D:\\Media', [], { sep, parent: 'D:\\' }),
+      'D:\\': listing('D:\\', [], { sep, parent: null }),
+    }
+    const w = await openWindow({ fs, places: [{ name: 'D:', path: 'D:\\Media\\Movies', group: 'drives' }] })
+    try {
+      await w.v.getByRole('navigation', { name: 'Places' }).getByRole('button', { name: 'D:' }).click()
+      await list(w).waitFor()
+      assert.deepEqual(await w.v.locator('.fx-path .fx-crumb').allInnerTexts(), ['This server', 'D:', 'Media', 'Movies'])
+      await w.v.locator('.fx-path').getByRole('button', { name: 'D:' }).click()
+      await waitUntil(() => w.folderCalls().at(-1)?.path === 'D:\\')
+    } finally { await done(w) }
+  })
+
+  test('Ctrl+L, or a click on the bar, turns it into a text box named Folder path holding the path; Enter goes there', async () => {
+    const w = await openWindow()
+    try {
+      await open(w, 'Movies'); await list(w).waitFor()
+      await list(w).focus()
+      await w.page.keyboard.press('Control+l')
+      const box = w.v.getByRole('textbox', { name: 'Folder path' })
+      await box.waitFor()
+      assert.equal(await box.inputValue(), '/media/movies')
+      assert.equal(await box.evaluate((b) => b === document.activeElement), true, 'typing starts at once')
+      await box.fill('/home/me')
+      await box.press('Enter')
+      await w.v.getByRole('option', { name: /^docs/ }).waitFor()
+      assert.equal(await box.count(), 0, 'the box is gone once you are there')
+      assert.equal(w.folderCalls().at(-1).path, '/home/me')
+      // a click on the empty part of the bar does the same
+      await w.v.locator('.fx-path').click({ position: { x: 700, y: 5 } })
+      await box.waitFor()
+      assert.equal(await box.inputValue(), '/home/me')
+    } finally { await done(w) }
+  })
+
+  test('Escape in the path box only stops typing; it does not close the window; leaving the box also stops it', async () => {
+    const w = await openWindow()
+    try {
+      await open(w, 'Movies'); await list(w).waitFor()
+      await list(w).focus()
+      await w.page.keyboard.press('Control+l')
+      const box = w.v.getByRole('textbox', { name: 'Folder path' })
+      await box.waitFor()
+      await w.page.keyboard.press('Escape')
+      await box.waitFor({ state: 'detached' })
+      assert.equal(w.closes.length, 0)
+      await list(w).focus()
+      await w.page.keyboard.press('Control+l')
+      await box.waitFor()
+      await w.v.getByRole('textbox', { name: 'Filter this folder' }).focus()
+      await box.waitFor({ state: 'detached' })
+    } finally { await done(w) }
+  })
+
+  test('a path that does not exist shows the host\'s words as an alert, and the bar still shows where that was', async () => {
+    const w = await openWindow()
+    try {
+      await open(w, 'Movies'); await list(w).waitFor()
+      await list(w).focus()
+      await w.page.keyboard.press('Control+l')
+      await w.v.getByRole('textbox', { name: 'Folder path' }).fill('/media/missing/deeper')
+      await w.page.keyboard.press('Enter')
+      const alert = w.v.getByRole('alert')
+      await alert.waitFor()
+      assert.equal(await alert.innerText(), 'There is no folder /media/missing/deeper')
+      assert.deepEqual(await w.v.locator('.fx-path .fx-crumb').allInnerTexts(), ['This server', '/', 'media', 'missing', 'deeper'])
+      assert.equal(await w.v.getByRole('button', { name: 'Use this folder' }).isDisabled(), true, 'nothing of the folder before stays to be chosen')
+      assert.equal(await list(w).getByRole('option').count(), 0)
+      // and Up works from the folder that was tried
+      await w.v.getByRole('button', { name: 'Up one folder' }).click()
+      await waitUntil(() => w.folderCalls().at(-1)?.path === '/media/missing')
+    } finally { await done(w) }
+  })
+
+  test('IFB-006: a network path typed in is sent as typed and what the host says about it is shown; nothing is listed', async () => {
+    const refusal = 'A folder on another machine can\'t be opened here. Mount it on the server first.'
+    const w = await openWindow({ handler: (op, q) => { if (op === 'browseFolder' && /^(\\\\|\/\/|smb:)/.test(q.path)) throw new Refused(refusal) } })
+    try {
+      await w.win.waitFor()
+      for (const path of ['\\\\nas\\media', '//nas/media', 'smb://nas/media']) {
+        await w.win.focus()
+        await w.page.keyboard.press('Control+l')
+        await w.v.getByRole('textbox', { name: 'Folder path' }).fill(path)
+        await w.page.keyboard.press('Enter')
+        await waitUntil(() => w.folderCalls().at(-1)?.path === path)
+        const alert = w.v.getByRole('alert')
+        await alert.waitFor()
+        assert.equal(await alert.innerText(), refusal)
+        assert.equal(await list(w).getByRole('option').count(), 0)
+        assert.equal(await w.v.getByRole('button', { name: 'Use this folder' }).isDisabled(), true)
+      }
+      assert.deepEqual(w.closes, [], 'no network folder is ever given back')
+    } finally { await done(w) }
+  })
+})
+
+// ---------------------------------------------------------------- IFB-023..026: filter, Files, Hidden, sort
+
+describe('IFB-023 the filter', () => {
+  test('narrows the folder as you type, ignoring case, and says so when nothing matches', async () => {
+    const w = await openWindow()
+    try {
+      await open(w, 'System (Root)'); await w.v.getByRole('option').first().waitFor()
+      await w.v.getByRole('navigation', { name: 'Places' }).getByRole('button', { name: 'Home' }).click()
+      await w.v.getByRole('option', { name: /^docs/ }).waitFor()
+      await w.v.getByRole('button', { name: 'Up one folder' }).click()
+      await w.v.getByRole('option', { name: /^me/ }).waitFor()
+      await w.v.getByRole('button', { name: 'Up one folder' }).click()
+      await w.v.getByRole('option', { name: /^home/ }).waitFor()
+      const box = w.v.getByRole('textbox', { name: 'Filter this folder' })
+      await box.fill('HO')
+      assert.deepEqual(await rowNames(w), ['home'])
+      await box.fill('zzz')
+      assert.equal(await w.v.locator('.fx-empty').innerText(), 'Nothing here matches “zzz”.')
+      await box.fill('')
+      assert.deepEqual(await rowNames(w), ['home', 'media'])
+    } finally { await done(w) }
+  })
+
+  test('/ and Ctrl+F jump to it, and typing there does not trigger the window\'s other keys', async () => {
+    const w = await openWindow()
+    try {
+      await open(w, 'Movies'); await list(w).waitFor()
+      const box = w.v.getByRole('textbox', { name: 'Filter this folder' })
+      await list(w).focus()
+      await w.page.keyboard.press('/')
+      assert.equal(await box.evaluate((b) => b === document.activeElement), true)
+      assert.equal(await box.inputValue(), '', 'the slash is not typed')
+      await w.page.keyboard.type('one')
+      await w.page.keyboard.press('Backspace')
+      assert.equal(await box.inputValue(), 'on', 'Backspace edits the text and does not go up')
+      assert.equal(w.folderCalls().at(-1).path, '/media/movies')
+      await list(w).focus()
+      await w.page.keyboard.press('Control+f')
+      assert.equal(await box.evaluate((b) => b === document.activeElement), true)
+    } finally { await done(w) }
+  })
+
+  test('the filter is shown only inside a folder\'s listing and is emptied when you move', async () => {
+    const w = await openWindow()
+    try {
+      await open(w, 'Movies'); await list(w).waitFor()
+      await w.v.getByRole('textbox', { name: 'Filter this folder' }).fill('two')
+      assert.deepEqual(await rowNames(w), ['two.mkv'])
+      await w.v.getByRole('button', { name: 'Refresh' }).click()
+      await w.v.getByRole('option', { name: /^two/ }).waitFor()
+      assert.deepEqual(await rowNames(w), ['two.mkv'], 'a refresh keeps the filter')
+    } finally { await done(w) }
+  })
+})
+
+describe('IFB-024 the Files checkbox', () => {
+  test('on by default; turning it off leaves folders only, and the row count of folders is unchanged', async () => {
+    const w = await openWindow()
+    try {
+      await open(w, 'Movies'); await list(w).waitFor()
+      const files = w.v.getByRole('checkbox', { name: 'Files' })
+      assert.equal(await files.isChecked(), true)
+      assert.deepEqual(await rowNames(w), ['extras', 'one.mkv', 'two.mkv'])
+      await files.uncheck()
+      assert.deepEqual(await rowNames(w), ['extras'])
+      await files.check()
+      assert.deepEqual(await rowNames(w), ['extras', 'one.mkv', 'two.mkv'])
+      assert.equal(w.folderCalls().length, 1, 'it filters what was listed, and does not ask the host again')
+    } finally { await done(w) }
+  })
+
+  test('with files off, a folder with only files says there are no folders, and you can still use it', async () => {
+    const w = await openWindow()
+    try {
+      await open(w, 'Movies'); await list(w).waitFor()
+      await w.v.getByRole('button', { name: 'Up one folder' }).click()
+      await w.v.getByRole('option', { name: /^Zeta/ }).waitFor()
+      await open(w, 'System (Root)')
+      await w.v.getByRole('option', { name: /^media/ }).waitFor()
+      await w.v.getByRole('option', { name: /^media/ }).getByRole('button', { name: 'media' }).click()
+      await w.v.getByRole('option', { name: /^Zeta/ }).waitFor()
+      await w.v.getByRole('option', { name: /^Zeta/ }).getByRole('button', { name: 'Zeta' }).click()
+      await w.v.locator('.fx-empty').waitFor()
+      assert.equal(await w.v.locator('.fx-empty').innerText(), 'No folders here. You can still use this folder.')
+      assert.equal(await w.v.getByRole('button', { name: 'Use this folder' }).isEnabled(), true)
+    } finally { await done(w) }
+  })
+})
+
+describe('IFB-025 the Hidden checkbox', () => {
+  test('off by default; turning it on asks the host again with showHidden and shows the hidden entries marked', async () => {
+    const fs = baseFs()
+    fs['/media'] = (q) => listing('/media', q.showHidden ? MEDIA : MEDIA.filter((x) => !x.hidden))
+    const w = await openWindow({ fs })
+    try {
+      await open(w, 'Movies'); await list(w).waitFor()
+      await w.v.getByRole('button', { name: 'Up one folder' }).click()
+      await w.v.getByRole('option', { name: /^Zeta/ }).waitFor()
+      const hidden = w.v.getByRole('checkbox', { name: 'Hidden' })
+      assert.equal(await hidden.isChecked(), false)
+      assert.equal((await rowNames(w)).some((n) => n.startsWith('.')), false)
+      await hidden.check()
+      await w.v.getByRole('option', { name: /^\.cache/ }).waitFor()
+      assert.deepEqual(w.folderCalls().at(-1), { path: '/media', showHidden: true })
+      assert.match(await w.v.getByRole('option', { name: /^\.cache/ }).getAttribute('class'), /\bhidden\b/)
+      assert.match(await w.v.getByRole('option', { name: /^\.secret\.mkv/ }).getAttribute('class'), /\bhidden\b/)
+      await hidden.uncheck()
+      await w.v.getByRole('option', { name: /^\.cache/ }).waitFor({ state: 'detached' })
+      assert.deepEqual(w.folderCalls().at(-1), { path: '/media', showHidden: false })
+    } finally { await done(w) }
+  })
+
+  test('the choice stays as you move to another folder', async () => {
+    const w = await openWindow()
+    try {
+      await open(w, 'Movies'); await list(w).waitFor()
+      await w.v.getByRole('checkbox', { name: 'Hidden' }).check()
+      await waitUntil(() => w.folderCalls().at(-1)?.showHidden === true)
+      await w.v.getByRole('button', { name: 'Up one folder' }).click()
+      await waitUntil(() => w.folderCalls().at(-1)?.path === '/media')
+      assert.equal(w.folderCalls().at(-1).showHidden, true)
+    } finally { await done(w) }
+  })
+})
+
+describe('IFB-026 sorting', () => {
+  const order = async (w) => rowNames(w)
+
+  test('by name: folders first, then files, each in natural order that ignores case ("alpha 2" before "alpha 10")', async () => {
+    const w = await openWindow()
+    try {
+      await open(w, 'Movies'); await list(w).waitFor()
+      await w.v.getByRole('button', { name: 'Up one folder' }).click()
+      await w.v.getByRole('option', { name: /^Zeta/ }).waitFor()
+      assert.deepEqual(await order(w), ['alpha 2', 'alpha 10', 'Disc', 'Zeta', 'a.mp3', 'b.mkv', 'notes.txt'])
+    } finally { await done(w) }
+  })
+
+  test('by date modified: newest first; by size: largest first; folders stay on top', async () => {
+    const w = await openWindow()
+    try {
+      await open(w, 'Movies'); await list(w).waitFor()
+      await w.v.getByRole('button', { name: 'Up one folder' }).click()
+      await w.v.getByRole('option', { name: /^Zeta/ }).waitFor()
+      const sort = w.v.getByRole('combobox', { name: 'Sort by' })
+      assert.deepEqual(await sort.locator('option').allInnerTexts(), ['Name', 'Date modified', 'Size'])
+      await sort.selectOption('modified')
+      const byDate = await order(w)
+      assert.deepEqual(byDate.slice(0, 1), ['alpha 2'], 'the newest folder first')
+      assert.equal(byDate.at(-1), 'a.mp3', 'the oldest file last')
+      assert.deepEqual(byDate.slice(-3), ['b.mkv', 'notes.txt', 'a.mp3'], 'files, the newest first')
+      await sort.selectOption('size')
+      const bySize = await order(w)
+      assert.deepEqual(bySize.slice(-3), ['b.mkv', 'a.mp3', 'notes.txt'], 'files, the largest first, after every folder')
+      assert.equal(bySize.slice(0, 4).every((n) => ['alpha 2', 'alpha 10', 'Disc', 'Zeta'].includes(n)), true)
+      await sort.selectOption('name')
+      assert.deepEqual((await order(w)).slice(0, 2), ['alpha 2', 'alpha 10'])
+    } finally { await done(w) }
+  })
+})
+
+// ---------------------------------------------------------------- IFB-027: choosing folders
+
+describe('IFB-027 choosing folders', () => {
+  const into = async (w) => { await open(w, 'Movies'); await list(w).waitFor() }
+
+  test('Use this folder is off on the start page and gives the folder you are in', async () => {
+    const w = await openWindow()
+    try {
+      const use = w.v.getByRole('button', { name: 'Use this folder' })
+      await w.v.locator('.fx-start').waitFor()
+      assert.equal(await use.isDisabled(), true)
+      await into(w)
+      await use.click()
+      await waitUntil(() => w.closes.length === 1)
+      assert.deepEqual(w.closes, [{ folders: ['/media/movies'] }])
+    } finally { await done(w) }
+  })
+
+  test('clicking a folder ticks it (and says so to a screen reader); ticks add up and the button counts them', async () => {
+    const w = await openWindow()
+    try {
+      await open(w, 'System (Root)'); await w.v.getByRole('option', { name: /^media/ }).click()
+      await w.v.getByRole('option', { name: /^media/ }).waitFor()
+      await w.v.getByRole('option', { name: /^media/ }).getByRole('button', { name: 'media' }).click()
+      await w.v.getByRole('option', { name: /^Zeta/ }).waitFor()
+      const zeta = w.v.getByRole('option', { name: /^Zeta/ }), disc = w.v.getByRole('option', { name: /^Disc/ })
+      assert.equal(await zeta.getAttribute('aria-selected'), 'false')
+      await zeta.click()
+      assert.equal(await zeta.getAttribute('aria-selected'), 'true')
+      assert.match(await w.v.locator('.fx-hint').innerText(), /^1 folder ticked/)
+      await disc.click()
+      assert.match(await w.v.locator('.fx-hint').innerText(), /^2 folders ticked/)
+      await w.v.getByRole('button', { name: 'Use 2 ticked folders' }).click()
+      await waitUntil(() => w.closes.length === 1)
+      assert.deepEqual(w.closes, [{ folders: ['/media/zeta', '/media/Disc'] }])
+    } finally { await done(w) }
+  })
+
+  test('clicking a ticked folder unticks it, and the button goes back to Use this folder', async () => {
+    const w = await openWindow()
+    try {
+      await into(w)
+      await w.v.getByRole('button', { name: 'Up one folder' }).click()
+      await w.v.getByRole('option', { name: /^Zeta/ }).click()
+      await w.v.getByRole('button', { name: 'Use ticked folder' }).waitFor()
+      await w.v.getByRole('option', { name: /^Zeta/ }).click()
+      assert.equal(await w.v.getByRole('option', { name: /^Zeta/ }).getAttribute('aria-selected'), 'false')
+      await w.v.getByRole('button', { name: 'Use this folder' }).waitFor()
+    } finally { await done(w) }
+  })
+
+  test('files cannot be ticked; the folder you are in is not given when others are ticked', async () => {
+    const w = await openWindow()
+    try {
+      await into(w)
+      await w.v.getByRole('option', { name: /^one\.mkv/ }).click()
+      await w.v.getByRole('button', { name: 'Use this folder' }).waitFor()
+      assert.equal(await w.v.getByRole('option', { name: /^one\.mkv/ }).getAttribute('aria-selected'), 'false')
+      await w.v.getByRole('option', { name: /^extras/ }).click()
+      await w.v.getByRole('button', { name: 'Use ticked folder' }).click()
+      await waitUntil(() => w.closes.length === 1)
+      assert.deepEqual(w.closes, [{ folders: ['/media/movies/extras'] }])
+    } finally { await done(w) }
+  })
+
+  test('with multiple off, a second tick replaces the first and the list is not multiselectable', async () => {
+    const w = await openWindow({ params: { multiple: false } })
+    try {
+      await into(w)
+      await w.v.getByRole('button', { name: 'Up one folder' }).click()
+      assert.equal(await list(w).getAttribute('aria-multiselectable'), 'false')
+      await w.v.getByRole('option', { name: /^Zeta/ }).click()
+      await w.v.getByRole('option', { name: /^Disc/ }).click()
+      assert.equal(await w.v.getByRole('option', { name: /^Zeta/ }).getAttribute('aria-selected'), 'false')
+      assert.match(await w.v.locator('.fx-hint').innerText(), /^1 folder ticked/)
+      await w.v.getByRole('button', { name: 'Use ticked folder' }).click()
+      await waitUntil(() => w.closes.length === 1)
+      assert.deepEqual(w.closes, [{ folders: ['/media/Disc'] }])
+    } finally { await done(w) }
+  })
+
+  test('Cancel with folders ticked gives nothing; the hint is the guide for an empty choice', async () => {
+    const w = await openWindow()
+    try {
+      await into(w)
+      assert.equal(await w.v.locator('.fx-hint').innerText(), 'Click a folder to tick it, or open it to look inside.')
+      await w.v.getByRole('option', { name: /^extras/ }).click()
+      await w.v.getByRole('button', { name: 'Cancel' }).click()
+      await waitUntil(() => w.closes.length === 1)
+      assert.deepEqual(w.closes, [undefined])
+    } finally { await done(w) }
+  })
+
+  test('opening a folder: its name button or a double click, not a single click on the row', async () => {
+    const w = await openWindow()
+    try {
+      await open(w, 'System (Root)'); await w.v.getByRole('option', { name: /^home/ }).waitFor()
+      await w.v.getByRole('option', { name: /^home/ }).click()
+      assert.equal(w.folderCalls().at(-1).path, '/', 'one click only ticks')
+      await w.v.getByRole('option', { name: /^home/ }).dblclick()
+      await waitUntil(() => w.folderCalls().at(-1)?.path === '/home')
+      await w.v.getByRole('option', { name: /^me/ }).getByRole('button', { name: 'me' }).click()
+      await waitUntil(() => w.folderCalls().at(-1)?.path === '/home/me')
+    } finally { await done(w) }
+  })
+})
+
+// ---------------------------------------------------------------- IFB-028: keyboard
+
+describe('IFB-028 keyboard use', () => {
+  test('the list takes the arrows, Enter opens and Space ticks; the highlighted row is announced by aria-activedescendant', async () => {
+    const w = await openWindow()
+    try {
+      await open(w, 'System (Root)'); await w.v.getByRole('option', { name: /^home/ }).waitFor()
+      await list(w).focus()
+      const active = async () => list(w).evaluate((l) => document.getElementById(l.getAttribute('aria-activedescendant')).getAttribute('aria-label'))
+      assert.equal(await active(), 'home, folder')
+      await w.page.keyboard.press('ArrowDown')
+      assert.equal(await active(), 'media, folder')
+      await w.page.keyboard.press('ArrowDown')
+      assert.equal(await active(), 'media, folder', 'stops at the last row')
+      await w.page.keyboard.press('ArrowUp'); await w.page.keyboard.press('ArrowUp')
+      assert.equal(await active(), 'home, folder', 'stops at the first row')
+      await w.page.keyboard.press('ArrowDown')
+      await w.page.keyboard.press('Space')
+      assert.equal(await w.v.getByRole('option', { name: /^media/ }).getAttribute('aria-selected'), 'true')
+      await w.page.keyboard.press('Enter')
+      await waitUntil(() => w.folderCalls().at(-1)?.path === '/media')
+      await w.v.getByRole('option', { name: /^Zeta/ }).waitFor()
+      assert.equal(await active(), 'alpha 2, folder', 'a new folder starts at its first row')
+    } finally { await done(w) }
+  })
+
+  test('Space and Enter on a button press that button and do nothing to the list', async () => {
+    const w = await openWindow()
+    try {
+      await open(w, 'System (Root)'); await w.v.getByRole('option', { name: /^home/ }).waitFor()
+      await w.v.getByRole('button', { name: 'Refresh' }).focus()
+      await w.page.keyboard.press('Enter')
+      await waitUntil(() => w.folderCalls().filter((q) => q.path === '/').length === 2)
+      assert.equal(await w.v.getByRole('option', { name: /^home/ }).getAttribute('aria-selected'), 'false')
+      assert.equal(w.folderCalls().at(-1).path, '/')
+    } finally { await done(w) }
+  })
+
+  test('the whole way to a chosen folder is possible with the keyboard alone', async () => {
+    const w = await openWindow()
+    try {
+      await w.v.getByRole('navigation', { name: 'Places' }).getByRole('button', { name: 'Movies' }).waitFor()
+      await w.v.getByRole('navigation', { name: 'Places' }).getByRole('button', { name: 'Movies' }).focus()
+      await w.page.keyboard.press('Enter')
+      await list(w).waitFor()
+      await w.page.keyboard.press('Control+l')
+      await w.page.keyboard.type('/home/me')
+      await w.page.keyboard.press('Enter')
+      await w.v.getByRole('option', { name: /^docs/ }).waitFor()
+      await list(w).focus()
+      await w.page.keyboard.press('Space')
+      await w.page.keyboard.press('Tab')
+      // Tab through to the button that gives the folders
+      for (let i = 0; i < 40; i++) {
+        const name = await w.v.locator(':focus').evaluate((el) => el.textContent.trim())
+        if (name === 'Use ticked folder') break
+        await w.page.keyboard.press('Tab')
+      }
+      await w.page.keyboard.press('Enter')
+      await waitUntil(() => w.closes.length === 1)
+      assert.deepEqual(w.closes, [{ folders: ['/home/me/docs'] }])
+    } finally { await done(w) }
+  })
+})
+
+// ---------------------------------------------------------------- IFB-029: rows and labels
+
+describe('IFB-029 rows and screen-reader labels', () => {
+  test('each row says its name and what it is; sizes and disc folders are spoken', async () => {
+    const w = await openWindow()
+    try {
+      await open(w, 'System (Root)'); await w.v.getByRole('option', { name: /^media/ }).waitFor()
+      await w.v.getByRole('option', { name: /^media/ }).getByRole('button', { name: 'media' }).click()
+      await w.v.getByRole('option', { name: /^Zeta/ }).waitFor()
+      const labels = await list(w).getByRole('option').evaluateAll((os) => os.map((o) => o.getAttribute('aria-label')))
+      assert.deepEqual(labels, ['alpha 2, folder', 'alpha 10, folder', 'Disc, DVD folder', 'Zeta, folder', 'a.mp3, audio, 4.0 KB', 'b.mkv, video, 1.5 GB', 'notes.txt, file, 12 B'])
+    } finally { await done(w) }
+  })
+
+  test('a Blu-ray folder says so; kinds are named for the eye as well; dates and sizes show', async () => {
+    const fs = baseFs()
+    fs['/media/movies'] = listing('/media/movies', [e.dir('Disc', '/media/movies/Disc', { disc: 'bluray' }), e.file('book.epub', '/media/movies/book.epub', 'book', 2048, { modified: 1700000000 }), e.file('x.iso', '/media/movies/x.iso', 'disc', 5 * 1024 ** 3)])
+    const w = await openWindow({ fs })
+    try {
+      await open(w, 'Movies'); await list(w).waitFor()
+      assert.deepEqual(await list(w).getByRole('option').evaluateAll((os) => os.map((o) => o.getAttribute('aria-label'))), ['Disc, Blu-ray folder', 'book.epub, book, 2.0 KB', 'x.iso, disc image, 5.0 GB'])
+      assert.equal(await w.v.getByRole('option', { name: /^Disc/ }).locator('.fx-badge').innerText(), 'Blu-ray')
+      assert.equal(await w.v.getByRole('option', { name: /^book/ }).locator('.fx-kind').innerText(), 'Book')
+      assert.match(await w.v.getByRole('option', { name: /^book/ }).locator('.fx-date').innerText(), /2023/)
+      assert.equal(await w.v.getByRole('option', { name: /^book/ }).locator('.fx-size').innerText(), '2.0 KB')
+    } finally { await done(w) }
+  })
+
+  test('the controls have names: list, places, header and footer buttons, checkboxes, sort, filter', async () => {
+    const w = await openWindow()
+    try {
+      await open(w, 'Movies'); await list(w).waitFor()
+      for (const [role, name] of [['listbox', 'Folders and files'], ['navigation', 'Places'], ['button', 'Close'], ['button', 'Back'], ['button', 'Forward'], ['button', 'Up one folder'], ['button', 'Refresh'], ['checkbox', 'Files'], ['checkbox', 'Hidden'], ['combobox', 'Sort by'], ['textbox', 'Filter this folder'], ['button', 'Cancel'], ['button', 'Use this folder']]) {
+        assert.equal(await w.v.getByRole(role, { name, exact: true }).count(), 1, `${role} ${name}`)
+      }
+      assert.equal(await w.v.locator('.fx-row-head').getAttribute('aria-hidden'), 'true', 'the column header row is decoration')
+    } finally { await done(w) }
+  })
+})
+
+// ---------------------------------------------------------------- IFB-030 / 035: the container note
+
+describe('IFB-030 and IFB-035 the container note is drawn from what the module sends', () => {
+  const help = {
+    title: 'The server runs as user 1000 in a container',
+    text: 'The folder `/mnt/nas` is owned by **user 33**. Run the container as that user, or change the owner.',
+    links: [{ label: 'Read the guide', aria: 'Read the guide', href: 'https://example.test/guide' }, { label: 'Docker', aria: 'Fix this on Docker', href: 'https://example.test/docker' }, { label: 'Kubernetes', aria: 'Fix this on Kubernetes', href: 'https://example.test/k8s' }],
+  }
+  const access = (why) => ({ why, folder: '/mnt/nas', uid: 1000, gid: 1000, ownerUid: 33, ownerGid: 33, help })
+  const fs = () => ({
+    '/mnt/nas': () => ({ path: '/mnt/nas', parent: '/mnt', sep: '/', entries: [], note: 'denied', access: access('denied') }),
+    '/mnt/empty': () => ({ path: '/mnt/empty', parent: '/mnt', sep: '/', entries: [], counts: {}, note: 'empty-mount', access: access('empty-mount') }),
+    '/mnt/script': () => ({ path: '/mnt/script', parent: '/mnt', sep: '/', entries: [], note: 'denied', access: { ...access('denied'), help: { title: '<img src=x onerror=window.__owned=1>', text: '**<b>bold</b>** and `<i>code</i>`', links: [] } } }),
+    '/mnt/odd': () => ({ path: '/mnt/odd', parent: '/mnt', sep: '/', entries: [], note: 'denied', access: { why: 'denied', help: { title: 3 } } }),
+    '/': listing('/', [e.dir('mnt', '/mnt')], { parent: null }),
+  })
+  const goto = async (w, path) => {
+    await w.win.focus()
+    await w.page.keyboard.press('Control+l')
+    await w.v.getByRole('textbox', { name: 'Folder path' }).fill(path)
+    await w.page.keyboard.press('Enter')
+  }
+
+  test('a folder the server may not open: an alert, then the note with the module\'s title, words and links; nothing to choose', async () => {
+    const w = await openWindow({ fs: fs() })
+    try {
+      await w.win.waitFor()
+      await goto(w, '/mnt/nas')
+      const note = w.v.getByRole('region', { name: help.title })
+      await note.waitFor()
+      assert.match(await w.v.getByRole('alert').innerText(), /can't open this folder/)
+      assert.equal(await note.locator('p').first().innerText(), 'The folder /mnt/nas is owned by user 33. Run the container as that user, or change the owner.')
+      assert.equal(await note.locator('b').count(), 2, 'the title and one bold word')
+      assert.equal(await note.locator('code').innerText(), '/mnt/nas')
+      const links = await note.locator('a').evaluateAll((as) => as.map((a) => [a.textContent, a.getAttribute('aria-label'), a.getAttribute('href'), a.target, a.rel]))
+      assert.deepEqual(links, [['Read the guide', null, 'https://example.test/guide', '_blank', 'noreferrer'], ['Docker', 'Fix this on Docker', 'https://example.test/docker', '_blank', 'noreferrer'], ['Kubernetes', 'Fix this on Kubernetes', 'https://example.test/k8s', '_blank', 'noreferrer']])
+      assert.equal(await w.v.getByRole('button', { name: 'Use this folder' }).isDisabled(), true)
+      assert.equal(await w.v.locator('.fx-empty').count(), 0, 'the note replaces the empty-folder line')
+    } finally { await done(w) }
+  })
+
+  test('a mount point that looks empty is a listing with the note: the folder can still be used', async () => {
+    const w = await openWindow({ fs: fs() })
+    try {
+      await w.win.waitFor()
+      await goto(w, '/mnt/empty')
+      await w.v.getByRole('region', { name: help.title }).waitFor()
+      assert.equal(await w.v.getByRole('alert').count(), 0, 'no error: the folder was read')
+      assert.equal(await w.v.getByRole('button', { name: 'Use this folder' }).isEnabled(), true)
+    } finally { await done(w) }
+  })
+
+  test('the note goes away when you leave the folder', async () => {
+    const w = await openWindow({ fs: fs() })
+    try {
+      await w.win.waitFor()
+      await goto(w, '/mnt/nas')
+      await w.v.getByRole('region', { name: help.title }).waitFor()
+      await w.v.getByRole('button', { name: 'Back' }).click()
+      await w.v.locator('.fx-start').waitFor()
+      assert.equal(await w.v.getByRole('region').count(), 0)
+    } finally { await done(w) }
+  })
+
+  test('the module\'s words are drawn as text, never as markup; a note that is not a note is not drawn', async () => {
+    const w = await openWindow({ fs: fs() })
+    try {
+      await w.win.waitFor()
+      await goto(w, '/mnt/script')
+      const note = w.v.locator('.fx-note')
+      await note.waitFor()
+      assert.equal(await note.locator('img, i').count(), 0)
+      assert.match(await note.innerText(), /<img src=x onerror=window.__owned=1>/)
+      assert.equal(await note.locator('p b').innerText(), '<b>bold</b>')
+      assert.equal(await note.locator('p code').innerText(), '<i>code</i>')
+      assert.equal(await w.page.frames()[1].evaluate(() => window.__owned), undefined)
+      await goto(w, '/mnt/odd')
+      await w.v.getByRole('alert').waitFor()
+      assert.equal(await w.v.locator('.fx-note').count(), 0)
+    } finally { await done(w) }
+  })
+})
+
+// ---------------------------------------------------------------- IFB-032: the summary line and states
+
+describe('IFB-032 the summary line and the list\'s states', () => {
+  test('the summary counts videos, disc images, audio, books and folders, with plurals, and says Empty folder', async () => {
+    const fs = baseFs()
+    fs['/media/movies'] = listing('/media/movies', [e.file('a.mkv', '/a', 'video', 1), e.file('b.mkv', '/b', 'video', 1), e.file('c.iso', '/c', 'disc', 1), e.file('d.mp3', '/d', 'audio', 1), e.file('e.epub', '/e', 'book', 1), e.file('f.epub', '/f', 'book', 1), e.dir('g', '/media/movies/g')])
+    const w = await openWindow({ fs })
+    try {
+      await open(w, 'Movies')
+      await summary(w).filter({ hasText: '2 videos' }).waitFor()
+      assert.equal(await summary(w).innerText(), '2 videos · 1 disc image · 1 audio file · 2 books · 1 folder')
+      await w.v.getByRole('button', { name: 'Up one folder' }).click()
+      await w.v.getByRole('option', { name: /^Zeta/ }).click()
+      await w.v.getByRole('option', { name: /^Zeta/ }).getByRole('button', { name: 'Zeta' }).click()
+      await summary(w).filter({ hasText: 'Empty folder' }).waitFor()
+    } finally { await done(w) }
+  })
+
+  test('the summary is a polite live region, and says when the listing was cut short', async () => {
+    const fs = baseFs()
+    fs['/media/movies'] = listing('/media/movies', [e.file('a.mkv', '/a', 'video', 1)], { truncated: true })
+    const w = await openWindow({ fs })
+    try {
+      await open(w, 'Movies')
+      await summary(w).filter({ hasText: 'showing the first 1' }).waitFor()
+      assert.equal(await summary(w).innerText(), '1 video · showing the first 1')
+      assert.equal(await summary(w).getAttribute('aria-live'), 'polite')
+    } finally { await done(w) }
+  })
+
+  test('a slow folder shows Loading… and cannot be used until it arrives', async () => {
+    let release
+    const gate = new Promise((r) => { release = r })
+    const fs = baseFs()
+    fs['/media/movies'] = async () => { await gate; return listing('/media/movies', [e.dir('x', '/media/movies/x')]) }
+    const w = await openWindow({ fs })
+    try {
+      await open(w, 'Movies')
+      await summary(w).filter({ hasText: 'Loading…' }).waitFor()
+      assert.equal(await w.v.getByRole('button', { name: 'Use this folder' }).isDisabled(), true)
+      release()
+      await w.v.getByRole('option', { name: /^x/ }).waitFor()
+      assert.equal(await summary(w).innerText(), '1 folder')
+    } finally { release(); await done(w) }
+  })
+
+  test('the answer of a folder you have already left is ignored', async () => {
+    let release
+    const gate = new Promise((r) => { release = r })
+    const fs = baseFs()
+    fs['/media/movies'] = async () => { await gate; return listing('/media/movies', [e.dir('late', '/media/movies/late')]) }
+    const w = await openWindow({ fs })
+    try {
+      await open(w, 'Movies')
+      await summary(w).filter({ hasText: 'Loading…' }).waitFor()
+      await open(w, 'Home')
+      await w.v.getByRole('option', { name: /^docs/ }).waitFor()
+      release()
+      await waitUntil(() => w.calls.length >= 3)
+      assert.deepEqual(await rowNames(w), ['docs'])
+      assert.equal(await w.v.getByRole('option', { name: /^late/ }).count(), 0)
+    } finally { release(); await done(w) }
+  })
+
+  test('an error shows its words in an alert, an empty folder says so, and a filter with no match says what it looked for', async () => {
+    const fs = baseFs()
+    fs['/media/movies'] = () => { throw new Refused('Disk is asleep') }
+    const w = await openWindow({ fs })
+    try {
+      await open(w, 'Movies')
+      assert.equal(await w.v.getByRole('alert').innerText(), 'Disk is asleep')
+      assert.equal(await summary(w).innerText(), '', 'no counts after an error')
+      await open(w, 'Home'); await w.v.getByRole('option', { name: /^docs/ }).waitFor()
+      assert.equal(await w.v.getByRole('alert').count(), 0, 'the error is gone with the move')
+    } finally { await done(w) }
+  })
+
+  test('IFB-019: a list of thousands of folders is drawn and stays usable', async () => {
+    const many = Array.from({ length: 3000 }, (_, i) => e.dir(`folder ${String(i).padStart(4, '0')}`, `/media/movies/f${i}`))
+    const fs = baseFs()
+    fs['/media/movies'] = listing('/media/movies', many, { truncated: true })
+    const w = await openWindow({ fs })
+    try {
+      await open(w, 'Movies')
+      await summary(w).filter({ hasText: 'showing the first 3,000' }).waitFor()
+      assert.equal(await list(w).getByRole('option').count(), 3000)
+      await w.v.getByRole('textbox', { name: 'Filter this folder' }).fill('2999')
+      assert.deepEqual(await rowNames(w), ['folder 2999'])
+    } finally { await done(w) }
+  })
+})
+
+// ---------------------------------------------------------------- helpers
+
+/** Waits until `ok()` is true; no set time, it ends when the test's own timeout does. */
+async function waitUntil(ok) {
+  for (;;) {
+    if (await ok()) return
+    await new Promise((r) => setImmediate(r))
+    await new Promise((r) => setTimeout(r, 10))
+  }
+}

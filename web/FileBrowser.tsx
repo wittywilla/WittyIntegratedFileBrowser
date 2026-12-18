@@ -119,7 +119,6 @@ export default function FileBrowser({ list: listFolder, onPick, onClose, multipl
     setHist((h) => (h.list[h.at] === p ? h : { list: [...h.list.slice(0, h.at + 1), p], at: h.at + 1 }))
     setFilter(''); setFocus(0); setEditing(false)
   }, [])
-  useEffect(() => { listFolder('', false).then((d) => setPlaces(d.places || [])).catch(() => {}) }, [listFolder])
   // A slow folder (a network share, a disk waking up) can answer after someone
   // has moved on; only the answer for the folder being looked at is used.
   useEffect(() => {

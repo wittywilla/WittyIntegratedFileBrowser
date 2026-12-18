@@ -1055,7 +1055,7 @@ describe('IFB-032 the summary line and the list\'s states', () => {
     try {
       await open(w, 'Movies', { wait: false })
       await summary(w).filter({ hasText: 'Loading…' }).waitFor()
-      await open(w, 'Home')
+      await open(w, 'Home', { wait: false })
       await w.v.getByRole('option', { name: /^docs/ }).waitFor()
       release()
       await waitUntil(() => w.calls.length >= 3)

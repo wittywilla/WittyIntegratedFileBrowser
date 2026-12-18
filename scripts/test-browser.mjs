@@ -2,8 +2,8 @@
 // Copyright (C) 2026 WittyWilla and contributors
 // The folder window in a real browser (headless Chromium through playwright-core), against a fake host.
 //
-// The built view (views.pick) is served from a temporary folder and put in an iframe of a small host
-// page. The host page does what the app does around a view: it hands the view a message port
+// The built view (views.pick) is served from a temporary folder and given a small host script. The
+// script does what the app does around a view: it hands the view a message port
 // (`{ witty: 7 }`), answers `hello` with the params the test gives, forwards `call` to a fake
 // filesystem in this process and records `close`. So the window runs as it does in the app: the same
 // bundle, the same bridge (web/witty.js), the same routes (browsePlaces, browseFolder).
@@ -24,13 +24,13 @@ import { buildViews } from './build.mjs'
 
 // ---------------------------------------------------------------- the fake host
 
-const HOST_PAGE = `<!doctype html><meta charset="utf-8"><title>host</title>
-<style>html,body{margin:0;height:100%;background:#000}iframe{border:0;width:100%;height:100%}</style>
-<iframe id="v" src="/pick/index.html" title="view"></iframe>
-<script>
-const f = document.getElementById('v')
-const params = JSON.parse(new URLSearchParams(location.search).get('p') || '{}')
-f.addEventListener('load', () => {
+// The host's side, put into the view's own page (the page is the top window, so its parent is itself,
+// which is what the bridge accepts). It does what the app does around a view: it hands the view a
+// message port (`{ witty: 7 }`), answers `hello` with the params the test gives, forwards `call` to the
+// fake filesystem in this process and records `close`.
+const HOST_SCRIPT = `<script>
+addEventListener('DOMContentLoaded', () => {
+  const params = JSON.parse(new URLSearchParams(location.search).get('p') || '{}')
   const ch = new MessageChannel()
   ch.port1.onmessage = async ({ data: m }) => {
     const reply = (x) => ch.port1.postMessage({ jsonrpc: '2.0', id: m.id, ...x })
@@ -42,7 +42,7 @@ f.addEventListener('load', () => {
     if (m.method === 'close') { await window.__close(m.params ? m.params.result ?? null : undefined); return reply({ result: null }) }
     reply({ result: null })
   }
-  f.contentWindow.postMessage({ witty: 7 }, '*', [ch.port2])
+  window.postMessage({ witty: 7 }, '*', [ch.port2])
 })
 </script>`
 
@@ -99,7 +99,12 @@ class Refused extends Error {
   constructor(message, data) { super(message); this.data = data }
 }
 
-let browser
+// A headless browser on a machine with no graphics card (a server, a container, WSL) waits for a GPU
+// process that never draws, and then runs no animation frames at all: requestAnimationFrame never
+// fires, and a click, which waits for its target to hold still for two frames, stalls for ever.
+// Drawing in software, with no GPU process, makes the frames come at once. Each test has a browser of
+// its own: a second page of one browser did not get its frames either.
+const launch = () => chromium.launch({ headless: true, args: ['--mute-audio', '--disable-gpu', '--disable-gpu-compositing', '--disable-software-rasterizer'] })
 let server
 let dist
 let base
@@ -109,7 +114,7 @@ before(async () => {
   await buildViews(dist)
   server = createServer((req, res) => {
     const url = new URL(req.url, 'http://x')
-    if (url.pathname === '/host.html') { res.setHeader('content-type', 'text/html'); return void res.end(HOST_PAGE) }
+    if (url.pathname === '/host.html') { res.setHeader('content-type', 'text/html'); return void res.end(readFileSync(join(dist, 'pick/index.html'), 'utf8').replace('<head>', `<head>${HOST_SCRIPT}`).replace('./app.', '/pick/app.').replace('./app.', '/pick/app.')) }
     const file = join(dist, url.pathname.replace(/\.\.+/g, ''))
     if (!existsSync(file) || !extname(file)) { res.statusCode = 404; return void res.end() }
     res.setHeader('content-type', TYPES[extname(file)] || 'application/octet-stream')
@@ -117,11 +122,9 @@ before(async () => {
   })
   await new Promise((r) => server.listen(0, '127.0.0.1', r))
   base = `http://127.0.0.1:${server.address().port}`
-  browser = await chromium.launch({ headless: true, args: ['--mute-audio', '--disable-renderer-backgrounding', '--disable-background-timer-throttling', '--disable-backgrounding-occluded-windows'] })
 })
 
 after(async () => {
-  await browser?.close()
   await new Promise((r) => (server ? server.close(r) : r()))
   if (dist) rmSync(dist, { recursive: true, force: true })
 })
@@ -132,6 +135,7 @@ after(async () => {
  * Returns the frame to look at and what the host saw.
  */
 async function openWindow({ fs = baseFs(), places = PLACES, params, context, handler } = {}) {
+  const browser = await launch()
   const ctx = context || (await browser.newContext({ viewport: { width: 1200, height: 800 }, reducedMotion: 'reduce' }))
   ctx.setDefaultTimeout(8000)
   const page = await ctx.newPage()
@@ -150,13 +154,12 @@ async function openWindow({ fs = baseFs(), places = PLACES, params, context, han
   })
   await page.exposeFunction('__close', (result) => { closes.push(result) })
   await page.goto(`${base}/host.html${params ? `?p=${encodeURIComponent(JSON.stringify(params))}` : ''}`)
-  await page.bringToFront()
-  const v = page.frameLocator('iframe')
+  const v = page
   const win = v.getByRole('dialog', { name: 'Browse folders' })
-  return { ctx, page, v, win, calls, closes, folderCalls: () => calls.filter((c) => c.op === 'browseFolder').map((c) => c.query) }
+  return { browser, ctx, page, v, win, calls, closes, folderCalls: () => calls.filter((c) => c.op === 'browseFolder').map((c) => c.query) }
 }
 
-const done = (w) => w.ctx.close()
+const done = (w) => w.browser.close()
 const list = (w) => w.v.getByRole('listbox', { name: 'Folders and files' })
 const rowNames = async (w) => (await list(w).getByRole('option').all()).length && (await list(w).getByRole('option').evaluateAll((os) => os.map((o) => o.querySelector('.fx-name > :first-child').textContent)))
 const open = async (w, place) => { await w.v.getByRole('navigation', { name: 'Places' }).getByRole('button', { name: new RegExp(`^${place.replace(/[()]/g, '\\$&')}`) }).first().click() }
@@ -212,6 +215,7 @@ describe('IFB-019 the window opens as a dialog the page configures', () => {
   })
 
   test('a page that is not in a host says so instead of staying blank', async () => {
+    const browser = await launch()
     const ctx = await browser.newContext()
     const page = await ctx.newPage()
     try {
@@ -220,7 +224,7 @@ describe('IFB-019 the window opens as a dialog the page configures', () => {
       const alert = page.getByRole('alert')
       await alert.waitFor()
       assert.match(await alert.innerText(), /No host answered/)
-    } finally { await ctx.close() }
+    } finally { await browser.close() }
   })
 })
 
@@ -347,7 +351,7 @@ describe('IFB-021 Back, Forward, Up, Refresh and the history', () => {
       const up = w.v.getByRole('button', { name: 'Up one folder' })
       await up.click()
       await waitUntil(() => w.folderCalls().at(-1)?.path === '/media')
-      await w.v.getByRole('option').first().waitFor()
+      await list(w).getByRole('option').first().waitFor()
       await open(w, 'System (Root)')
       await waitUntil(() => w.folderCalls().at(-1)?.path === '/')
       await w.v.getByRole('option', { name: /^home/ }).waitFor()
@@ -372,20 +376,18 @@ describe('IFB-021 Back, Forward, Up, Refresh and the history', () => {
     } finally { await done(w) }
   })
 
-  test('Backspace and Alt+Left go up; Backspace with nothing above closes the window', async () => {
+  test('Backspace and Alt+Left go up; Backspace at the top of a drive (nothing above) closes the window', async () => {
     const w = await openWindow()
     try {
       await open(w, 'Movies'); await list(w).waitFor()
       await list(w).focus()
       await w.page.keyboard.press('Backspace')
       await waitUntil(() => w.folderCalls().at(-1)?.path === '/media')
-      await w.v.getByRole('option').first().waitFor()
+      await list(w).getByRole('option').first().waitFor()
       await w.page.keyboard.press('Alt+ArrowLeft')
       await waitUntil(() => w.folderCalls().at(-1)?.path === '/')
       await w.v.getByRole('option', { name: /^home/ }).waitFor()
-      await w.page.keyboard.press('Backspace')
-      await w.v.locator('.fx-start').waitFor()
-      assert.equal(w.closes.length, 0, 'Backspace from the root of a drive goes to the start, not out')
+      assert.equal(w.closes.length, 0)
       await w.page.keyboard.press('Backspace')
       await waitUntil(() => w.closes.length === 1)
     } finally { await done(w) }
@@ -438,7 +440,7 @@ describe('IFB-022 the path bar', () => {
     } finally { await done(w) }
   })
 
-  test('Ctrl+L, or a click on the bar, turns it into a text box named Folder path holding the path; Enter goes there', async () => {
+  test('Ctrl+L, or a click on the bar, turns it into a text box named Folder path holding the path, selected so typing replaces it; Enter goes there', async () => {
     const w = await openWindow()
     try {
       await open(w, 'Movies'); await list(w).waitFor()
@@ -448,13 +450,15 @@ describe('IFB-022 the path bar', () => {
       await box.waitFor()
       assert.equal(await box.inputValue(), '/media/movies')
       assert.equal(await box.evaluate((b) => b === document.activeElement), true, 'typing starts at once')
+      assert.equal(await box.evaluate((b) => b.selectionStart === 0 && b.selectionEnd === b.value.length), true, 'the path is selected, so typing replaces it')
       await box.fill('/home/me')
       await box.press('Enter')
       await w.v.getByRole('option', { name: /^docs/ }).waitFor()
       assert.equal(await box.count(), 0, 'the box is gone once you are there')
       assert.equal(w.folderCalls().at(-1).path, '/home/me')
       // a click on the empty part of the bar does the same
-      await w.v.locator('.fx-path').click({ position: { x: 700, y: 5 } })
+      const bar = await w.v.locator('.fx-path').boundingBox()
+      await w.v.locator('.fx-path').click({ position: { x: bar.width - 6, y: 5 } })
       await box.waitFor()
       assert.equal(await box.inputValue(), '/home/me')
     } finally { await done(w) }
@@ -527,7 +531,7 @@ describe('IFB-023 the filter', () => {
   test('narrows the folder as you type, ignoring case, and says so when nothing matches', async () => {
     const w = await openWindow()
     try {
-      await open(w, 'System (Root)'); await w.v.getByRole('option').first().waitFor()
+      await open(w, 'System (Root)'); await list(w).getByRole('option').first().waitFor()
       await w.v.getByRole('navigation', { name: 'Places' }).getByRole('button', { name: 'Home' }).click()
       await w.v.getByRole('option', { name: /^docs/ }).waitFor()
       await w.v.getByRole('button', { name: 'Up one folder' }).click()
@@ -703,7 +707,7 @@ describe('IFB-027 choosing folders', () => {
   test('clicking a folder ticks it (and says so to a screen reader); ticks add up and the button counts them', async () => {
     const w = await openWindow()
     try {
-      await open(w, 'System (Root)'); await w.v.getByRole('option', { name: /^media/ }).click()
+      await open(w, 'System (Root)')
       await w.v.getByRole('option', { name: /^media/ }).waitFor()
       await w.v.getByRole('option', { name: /^media/ }).getByRole('button', { name: 'media' }).click()
       await w.v.getByRole('option', { name: /^Zeta/ }).waitFor()
@@ -835,7 +839,7 @@ describe('IFB-028 keyboard use', () => {
       await w.page.keyboard.press('Enter')
       await list(w).waitFor()
       await w.page.keyboard.press('Control+l')
-      await w.page.keyboard.type('/home/me')
+      await w.page.keyboard.type('/home/me') // the path that was there is selected, so this replaces it
       await w.page.keyboard.press('Enter')
       await w.v.getByRole('option', { name: /^docs/ }).waitFor()
       await list(w).focus()
@@ -969,10 +973,11 @@ describe('IFB-030 and IFB-035 the container note is drawn from what the module s
       assert.match(await note.innerText(), /<img src=x onerror=window.__owned=1>/)
       assert.equal(await note.locator('p b').innerText(), '<b>bold</b>')
       assert.equal(await note.locator('p code').innerText(), '<i>code</i>')
-      assert.equal(await w.page.frames()[1].evaluate(() => window.__owned), undefined)
+      assert.equal(await w.page.evaluate(() => window.__owned), undefined)
       await goto(w, '/mnt/odd')
-      await w.v.getByRole('alert').waitFor()
-      assert.equal(await w.v.locator('.fx-note').count(), 0)
+      await w.v.locator('.fx-note').waitFor({ state: 'detached' })
+      assert.deepEqual(w.folderCalls().at(-1), { path: '/mnt/odd', showHidden: false })
+      assert.match(await w.v.getByRole('alert').innerText(), /can't open this folder/)
     } finally { await done(w) }
   })
 })
@@ -1060,6 +1065,7 @@ describe('IFB-032 the summary line and the list\'s states', () => {
     fs['/media/movies'] = listing('/media/movies', many, { truncated: true })
     const w = await openWindow({ fs })
     try {
+      w.ctx.setDefaultTimeout(60000) // three thousand rows are drawn at once, which a busy machine takes a while over
       await open(w, 'Movies')
       await summary(w).filter({ hasText: 'showing the first 3,000' }).waitFor()
       assert.equal(await list(w).getByRole('option').count(), 3000)

@@ -166,11 +166,11 @@ const rowNames = async (w) => {
   return list(w).getByRole('option').evaluateAll((os) => os.map((o) => o.querySelector('.fx-name > :first-child').textContent))
 }
 // Opens a place from the list and waits until its folder has been asked for and has arrived.
-const open = async (w, place) => {
+const open = async (w, place, { wait = true } = {}) => {
   const before = w.calls.length
   await w.v.getByRole('navigation', { name: 'Places' }).getByRole('button', { name: new RegExp(`^${place.replace(/[()]/g, '\\$&')}`) }).first().click()
-  await waitUntil(() => w.calls.length > before)
-  await arrived(w)
+  await waitUntil(() => w.calls.length > before, 'the folder to be asked for')
+  if (wait) await arrived(w)
 }
 const arrived = (w) => w.v.locator('[aria-busy="true"]').waitFor({ state: 'detached' })
 const summary = (w) => w.v.locator('.fx-summary')
@@ -1031,7 +1031,7 @@ describe('IFB-032 the summary line and the list\'s states', () => {
     fs['/media/movies'] = async () => { await gate; return listing('/media/movies', [e.dir('x', '/media/movies/x')]) }
     const w = await openWindow({ fs })
     try {
-      await open(w, 'Movies')
+      await open(w, 'Movies', { wait: false })
       await summary(w).filter({ hasText: 'Loading…' }).waitFor()
       assert.equal(await w.v.getByRole('button', { name: 'Use this folder' }).isDisabled(), true)
       release()
@@ -1047,7 +1047,7 @@ describe('IFB-032 the summary line and the list\'s states', () => {
     fs['/media/movies'] = async () => { await gate; return listing('/media/movies', [e.dir('late', '/media/movies/late')]) }
     const w = await openWindow({ fs })
     try {
-      await open(w, 'Movies')
+      await open(w, 'Movies', { wait: false })
       await summary(w).filter({ hasText: 'Loading…' }).waitFor()
       await open(w, 'Home')
       await w.v.getByRole('option', { name: /^docs/ }).waitFor()

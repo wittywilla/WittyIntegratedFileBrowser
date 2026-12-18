@@ -429,6 +429,7 @@ describe('IFB-022 the path bar', () => {
       await w.v.getByRole('option', { name: /^Zeta/ }).waitFor()
       await bar.getByRole('button', { name: 'This server' }).click()
       await w.v.locator('.fx-start').waitFor()
+      await waitUntil(async () => (await bar.locator('.fx-crumb').allInnerTexts()).length === 1)
       assert.deepEqual(await bar.locator('.fx-crumb').allInnerTexts(), ['This server'])
     } finally { await done(w) }
   })
@@ -444,6 +445,7 @@ describe('IFB-022 the path bar', () => {
     try {
       await w.v.getByRole('navigation', { name: 'Places' }).getByRole('button', { name: 'D:' }).click()
       await list(w).waitFor()
+      await waitUntil(async () => (await w.v.locator('.fx-path .fx-crumb').count()) === 4)
       assert.deepEqual(await w.v.locator('.fx-path .fx-crumb').allInnerTexts(), ['This server', 'D:', 'Media', 'Movies'])
       await w.v.locator('.fx-path').getByRole('button', { name: 'D:' }).click()
       await waitUntil(() => w.folderCalls().at(-1)?.path === 'D:\\')
@@ -968,7 +970,7 @@ describe('IFB-030 and IFB-035 the container note is drawn from what the module s
       await w.v.getByRole('region', { name: help.title }).waitFor()
       await w.v.getByRole('button', { name: 'Back' }).click()
       await w.v.locator('.fx-start').waitFor()
-      assert.equal(await w.v.getByRole('region').count(), 0)
+      await waitUntil(async () => (await w.v.getByRole('region').count()) === 0)
     } finally { await done(w) }
   })
 

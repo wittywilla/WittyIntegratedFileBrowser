@@ -9,7 +9,7 @@
     "build": "node scripts/build.mjs",
     "pretest": "npm run build",
     "test": "node --experimental-strip-types --test scripts/test-web.mjs web/pick.test.mjs",
-    "test:browser": "node --test scripts/test-browser.mjs"
+    "test:browser": "node --test --test-timeout=60000 scripts/test-browser.mjs"
   },
   "repository": "github:wittywilla/WittyIntegratedFileBrowser",
   "devDependencies": {

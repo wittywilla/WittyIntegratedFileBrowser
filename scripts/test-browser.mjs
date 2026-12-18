@@ -214,7 +214,7 @@ describe('IFB-019 the window opens as a dialog the page configures', () => {
     const w = await openWindow()
     try {
       await open(w, 'Movies')
-      await w.v.getByRole('button', { name: 'Use this folder' }).waitFor()
+      await waitUntil(() => w.v.getByRole('button', { name: 'Use this folder' }).isEnabled())
       await w.v.getByRole('button', { name: 'Use this folder' }).focus()
       await w.page.keyboard.press('Tab')
       const first = await w.v.locator(':focus').evaluate((el) => el.getAttribute('aria-label') || el.textContent)

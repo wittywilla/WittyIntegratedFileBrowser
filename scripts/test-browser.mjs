@@ -140,6 +140,7 @@ async function openWindow({ fs = baseFs(), places = PLACES, params, context, han
   ctx.setDefaultTimeout(8000)
   const page = await ctx.newPage()
   const calls = []
+  let answered = 0
   const closes = []
   await page.exposeFunction('__call', async (op, query) => {
     calls.push({ op, query })
@@ -150,13 +151,13 @@ async function openWindow({ fs = baseFs(), places = PLACES, params, context, han
       if (at === undefined) throw new Refused(`There is no folder ${query.path}`)
       const out = typeof at === 'function' ? await at(query) : at
       return { result: out }
-    } catch (x) { return { error: { message: x.message, data: x.data } } }
+    } catch (x) { return { error: { message: x.message, data: x.data } } } finally { answered++ }
   })
   await page.exposeFunction('__close', (result) => { closes.push(result) })
   await page.goto(`${base}/host.html${params ? `?p=${encodeURIComponent(JSON.stringify(params))}` : ''}`)
   const v = page
   const win = v.getByRole('dialog', { name: 'Browse folders' })
-  return { browser, ctx, page, v, win, calls, closes, folderCalls: () => calls.filter((c) => c.op === 'browseFolder').map((c) => c.query) }
+  return { browser, ctx, page, v, win, calls, answered: () => answered, closes, folderCalls: () => calls.filter((c) => c.op === 'browseFolder').map((c) => c.query) }
 }
 
 const done = (w) => w.browser.close()
@@ -172,7 +173,12 @@ const open = async (w, place, { wait = true } = {}) => {
   await waitUntil(() => w.calls.length > before, 'the folder to be asked for')
   if (wait) await arrived(w)
 }
-const arrived = (w) => w.v.locator('[aria-busy="true"]').waitFor({ state: 'detached' })
+// Waits until every call the window made has been answered and the answer has been drawn.
+const arrived = async (w) => {
+  await waitUntil(() => w.answered() === w.calls.length, 'the host to answer')
+  await w.page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
+  await w.v.locator('[aria-busy="true"]').waitFor({ state: 'detached' })
+}
 const summary = (w) => w.v.locator('.fx-summary')
 
 // ---------------------------------------------------------------- IFB-019: the window

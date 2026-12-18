@@ -161,8 +161,18 @@ async function openWindow({ fs = baseFs(), places = PLACES, params, context, han
 
 const done = (w) => w.browser.close()
 const list = (w) => w.v.getByRole('listbox', { name: 'Folders and files' })
-const rowNames = async (w) => (await list(w).getByRole('option').all()).length && (await list(w).getByRole('option').evaluateAll((os) => os.map((o) => o.querySelector('.fx-name > :first-child').textContent)))
-const open = async (w, place) => { await w.v.getByRole('navigation', { name: 'Places' }).getByRole('button', { name: new RegExp(`^${place.replace(/[()]/g, '\\$&')}`) }).first().click() }
+const rowNames = async (w) => {
+  await arrived(w)
+  return list(w).getByRole('option').evaluateAll((os) => os.map((o) => o.querySelector('.fx-name > :first-child').textContent))
+}
+// Opens a place from the list and waits until its folder has been asked for and has arrived.
+const open = async (w, place) => {
+  const before = w.calls.length
+  await w.v.getByRole('navigation', { name: 'Places' }).getByRole('button', { name: new RegExp(`^${place.replace(/[()]/g, '\\$&')}`) }).first().click()
+  await waitUntil(() => w.calls.length > before)
+  await arrived(w)
+}
+const arrived = (w) => w.v.locator('.fx-summary', { hasText: 'Loading…' }).waitFor({ state: 'detached' })
 const summary = (w) => w.v.locator('.fx-summary')
 
 // ---------------------------------------------------------------- IFB-019: the window

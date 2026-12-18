@@ -1089,11 +1089,12 @@ describe('IFB-032 the summary line and the list\'s states', () => {
 
 // ---------------------------------------------------------------- helpers
 
-/** Waits until `ok()` is true; no set time, it ends when the test's own timeout does. */
-async function waitUntil(ok) {
+/** Waits until `ok()` is true, and fails after a long while, so that a test that never gets there ends. */
+async function waitUntil(ok, what = 'the condition') {
+  const end = Date.now() + 45000
   for (;;) {
     if (await ok()) return
-    await new Promise((r) => setImmediate(r))
+    if (Date.now() > end) throw new Error(`Gave up waiting for ${what}`)
     await new Promise((r) => setTimeout(r, 10))
   }
 }

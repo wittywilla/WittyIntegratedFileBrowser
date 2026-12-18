@@ -202,6 +202,8 @@ export default function FileBrowser({ list: listFolder, onPick, onClose, multipl
   }
   useEffect(() => { list.current?.querySelector<HTMLElement>(`[data-i="${focus}"]`)?.scrollIntoView({ block: 'nearest' }) }, [focus])
 
+  // Busy from the moment a folder is asked for until its answer is drawn (also the first frame, before the effect has started the request).
+  const busy = loading || (!!cur && !data && !err)
   const counts = data?.counts || {}
   const summary = COUNT_NAMES.filter(([k]) => counts[k]).map(([k, one, many]) => `${counts[k]} ${counts[k] === 1 ? one : many}`)
   const recent = recentFolders()
@@ -270,7 +272,7 @@ export default function FileBrowser({ list: listFolder, onPick, onClose, multipl
           <div className="fx-main">
             {cur && (
               <div className="fx-tools">
-                <span className="muted fx-summary" aria-live="polite">{loading ? 'Loading…' : err ? '' : summary.length ? summary.join(' · ') : 'Empty folder'}{data?.truncated ? ` · showing the first ${data.entries.length.toLocaleString()}` : ''}</span>
+                <span className="muted fx-summary" aria-live="polite">{busy ? 'Loading…' : err ? '' : summary.length ? summary.join(' · ') : 'Empty folder'}{data?.truncated ? ` · showing the first ${data.entries.length.toLocaleString()}` : ''}</span>
                 <label className="fx-check"><input type="checkbox" checked={showFiles} onChange={(e) => setShowFiles(e.target.checked)} /> Files</label>
                 <label className="fx-check"><input type="checkbox" checked={showHidden} onChange={(e) => setShowHidden(e.target.checked)} /> Hidden</label>
                 <select className="select sm" value={sort} onChange={(e) => setSort(e.target.value as typeof sort)} aria-label="Sort by">
@@ -293,7 +295,7 @@ export default function FileBrowser({ list: listFolder, onPick, onClose, multipl
                 </div>
               </div>
             ) : (
-              <div className="fx-list" ref={list} role="listbox" aria-multiselectable={multiple} tabIndex={0} aria-label="Folders and files"
+              <div className="fx-list" ref={list} role="listbox" aria-multiselectable={multiple} aria-busy={busy} tabIndex={0} aria-label="Folders and files"
                 aria-activedescendant={rows[focus] ? `${uid}-row-${focus}` : undefined}>
                 <div className="fx-row fx-row-head" aria-hidden="true"><span /><span>Name</span><span>Modified</span><span>Size</span></div>
                 {rows.map((e, i) => {

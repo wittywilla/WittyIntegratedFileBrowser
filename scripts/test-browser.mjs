@@ -172,7 +172,7 @@ const open = async (w, place) => {
   await waitUntil(() => w.calls.length > before)
   await arrived(w)
 }
-const arrived = (w) => w.v.locator('.fx-summary', { hasText: 'Loading…' }).waitFor({ state: 'detached' })
+const arrived = (w) => w.v.locator('[aria-busy="true"]').waitFor({ state: 'detached' })
 const summary = (w) => w.v.locator('.fx-summary')
 
 // ---------------------------------------------------------------- IFB-019: the window

@@ -1,40 +1,18 @@
 # Testing
 
-`go test ./...` runs everywhere. A few checks only mean something in a container run as one user, with folders that belong to another, as WittyMediaServer runs on a NAS. They skip elsewhere.
+`cargo test`, `npm test`, `witty check --strict` and `witty test` run everywhere. What only means something in a container run as one user, with folders that belong to another, as WittyMediaServer runs on a NAS, is decided by the server's host, not by this module, so those tests are the host's: WittyModule's `crates/witty-host/src/browse.rs`.
 
-## The user and group note, in Docker
+## The user and group note
 
-What the browser says when a folder can't be read in a container (issue #2) needs a folder the container's user can't open, and a mount point with nothing in it: here an empty Docker volume, `wifb-empty`, standing in for a share that is empty in the container. An empty tmpfs (`/media/scratch`) is empty by design and must get no note. On Linux or WSL with Docker, from this folder:
+What the folder window says when a folder can't be read in a container needs two things:
 
-```sh
-# The tests, built here and run as user and group 999:10, with nothing the container needn't have.
-GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go test -c -o /tmp/wifb.test .
-GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -o /tmp/wifb-helper ./cmd/wittyintegratedfilebrowser-module
+- the host's answer for a folder it can't open (`note`: `denied` or `empty-mount`, and `access`: the user and group the server runs as, the folder in the way and who owns it). `witty-host`'s tests give it a container, a mount table and a user by hand, so they run on any machine: `cargo test -p witty-host browse` in WittyModule.
+- the words for it, which are this module's (`src/help.rs`): `cargo test` here has `help_says_which_of_five_things_is_wrong`, `help_links_go_to_the_guide_and_name_no_folder` and `a_folder_the_host_cannot_read_gets_a_note_in_a_container`.
 
-# A folder that belongs to someone else, with a folder inside it, as media on a NAS often does.
-sudo rm -rf /tmp/wifb-foreign && sudo mkdir -p /tmp/wifb-foreign/inner && sudo chown -R 1000:100 /tmp/wifb-foreign && sudo chmod 700 /tmp/wifb-foreign
-docker volume create wifb-empty
+To see it end to end in a real container, on Linux or WSL with Docker, run `witty dev` (WittyModule) as user and group 999:10 in a container that has a folder owned by 1000:100 with mode 700, a folder inside it, and an empty volume, then open the Server folders page as an administrator and each of those folders:
 
-docker run --rm --user 999:10 --read-only --cap-drop ALL --security-opt no-new-privileges \
-  -v /tmp/wifb.test:/t/wifb.test:ro -v /tmp/wifb-helper:/t/helper:ro \
-  -v /tmp/wifb-foreign:/media/foreign:ro -v wifb-empty:/media/empty:ro --tmpfs /media/scratch --tmpfs /tmp \
-  -e WIFB_TEST_FOREIGN=/media/foreign -e WIFB_TEST_EMPTY_MOUNT=/media/empty -e WIFB_TEST_TMPFS=/media/scratch \
-  debian:stable-slim /t/wifb.test -test.v -test.run 'Explain|List'
-```
+- the folder owned by someone else, and the folder inside it, say "The container's user and group may be wrong", the second naming the folder above;
+- the empty volume says "This folder may only look empty";
+- an empty tmpfs says nothing (it is empty by design), and outside a container no folder says any of it.
 
-`TestExplainInDocker` passes and logs `denied: runs as 999:10, folder belongs to 1000:100`. The helper itself, started with as little environment as a server gives it:
-
-```sh
-docker run --rm -i --user 999:10 --read-only --cap-drop ALL \
-  -v /tmp/wifb-helper:/t/helper:ro -v /tmp/wifb-foreign:/media/foreign:ro -v wifb-empty:/media/empty:ro --tmpfs /media/scratch \
-  debian:stable-slim env -i /t/helper --wms-helper <<'EOF'
-{"id":1,"method":"list","params":{"path":"/media/foreign"}}
-{"id":2,"method":"access","params":{"path":"/media/foreign"}}
-{"id":3,"method":"access","params":{"path":"/media/foreign/inner"}}
-{"id":4,"method":"access","params":{"path":"/media/empty"}}
-{"id":5,"method":"access","params":{"path":"/media"}}
-{"id":6,"method":"access","params":{"path":"/media/scratch"}}
-EOF
-```
-
-It answers `denied` for 1, a note naming `/media/foreign` for 2 and 3, `empty-mount` for 4, and `null` for 5 and 6. Run outside a container, every `access` is `null`.
+That check has not been run for this port: this machine has no Docker.

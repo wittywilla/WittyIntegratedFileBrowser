@@ -1023,6 +1023,7 @@ describe('IFB-030 and IFB-035 the container note is drawn from what the module s
       assert.equal(await w.page.evaluate(() => window.__owned), undefined)
       await goto(w, '/mnt/odd')
       await w.v.locator('.fx-note').waitFor({ state: 'detached' })
+      await waitUntil(() => w.folderCalls().at(-1)?.path === '/mnt/odd', 'the odd folder to be asked for')
       assert.deepEqual(w.folderCalls().at(-1), { path: '/mnt/odd', showHidden: false })
       assert.match(await w.v.getByRole('alert').innerText(), /can't open this folder/)
     } finally { await done(w) }
@@ -1155,7 +1156,8 @@ describe('IFB-040 a big folder draws only the rows in view', () => {
       await scrollTo(w, 2500 * 40)
       await w.v.getByRole('option', { name: /^folder 02510,/ }).waitFor()
       const names = await drawnNames(w)
-      assert.ok(!names.includes('folder 00000') && names.length < 80, 'the rows left behind are gone')
+      // The row with focus (the first) is always drawn, since the list names it as the active one; the rest left behind are gone.
+      assert.ok(names.length < 80 && names.every((n) => n === 'folder 00000' || n >= 'folder 02400'), 'the rows left behind are gone')
       assert.equal(await w.v.getByRole('option', { name: /^folder 02510,/ }).getAttribute('aria-posinset'), '2511')
       await scrollTo(w, 5000 * 40)
       await w.v.getByRole('option', { name: /^folder 04999,/ }).waitFor()
@@ -1199,8 +1201,8 @@ describe('IFB-040 a big folder draws only the rows in view', () => {
       await w.v.getByRole('option', { name: /^folder 00002,/ }).click()
       await scrollTo(w, 2000 * 40)
       await w.v.getByRole('option', { name: /^folder 02000,/ }).waitFor()
-      assert.equal(await w.v.getByRole('option', { name: /^folder 00002,/ }).count(), 0, 'it is out of the page')
-      await w.v.getByRole('option', { name: /^folder 02001,/ }).click()
+      await w.v.getByRole('option', { name: /^folder 02001,/ }).click() // focus moves here, so the first row is no longer kept drawn
+      await waitUntil(async () => (await w.v.getByRole('option', { name: /^folder 00002,/ }).count()) === 0, 'the ticked row to leave the page')
       assert.match(await w.v.locator('.fx-hint').innerText(), /^2 folders ticked/)
       await scrollTo(w, 0)
       assert.equal(await w.v.getByRole('option', { name: /^folder 00002,/ }).getAttribute('aria-selected'), 'true', 'back in view it is still ticked')

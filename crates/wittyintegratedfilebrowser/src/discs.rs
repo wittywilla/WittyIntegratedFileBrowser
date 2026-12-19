@@ -44,10 +44,12 @@ impl Cache {
     }
 
     /// How many answers are kept.
+    #[cfg(test)]
     pub fn len(&self) -> usize {
         self.kept.lock().unwrap_or_else(|e| e.into_inner()).len()
     }
 
+    #[cfg(test)]
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }

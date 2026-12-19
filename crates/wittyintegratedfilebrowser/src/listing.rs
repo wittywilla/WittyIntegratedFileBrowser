@@ -79,7 +79,7 @@ pub async fn list<B: Browse>(b: &B, path: &str, hidden: bool, max: usize, guide:
     all.truncate(max);
     let truncated = total > all.len();
     let mut counts = BTreeMap::new();
-    let mut entries: Vec<Entry> = all
+    let entries: Vec<Entry> = all
         .into_iter()
         .map(|e| {
             let mut out = Entry { modified: e.modified.map(|t| t.as_second()), hidden: e.hidden, dir: e.dir, ..Entry::default() };

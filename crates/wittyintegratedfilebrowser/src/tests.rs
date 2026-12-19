@@ -139,7 +139,9 @@ async fn list_folders_first_with_kinds_and_discs() {
         make(t.path(), p, dir);
     }
     let (fs, at) = (Fs::default(), root(&t));
-    let l = list(&fs, &at, false, 0).await.unwrap();
+    let mut l = list(&fs, &at, false, 0).await.unwrap();
+    // A listing marks by name only; the rows in view are looked inside afterwards.
+    discs::mark(&fs, &discs::Cache::default(), &mut l.entries).await;
     assert_eq!(names(&l), ["alpha", "Swamptale", "Treeline", "disc.iso", "film.mkv", "Film.srt", "notes.txt"], "folders first, by name");
     let by: BTreeMap<_, _> = l.entries.iter().map(|e| (e.name.as_str(), e)).collect();
     assert_eq!(
@@ -271,7 +273,9 @@ async fn list_follows_links() {
     for (link, to) in [("Films-link", r.join("films")), ("film-link.mkv", r.join("film.mkv")), ("gone", r.join("nowhere"))] {
         std::os::unix::fs::symlink(to, r.join(link)).unwrap();
     }
-    let l = list(&Fs::default(), r.to_str().unwrap(), false, 0).await.unwrap();
+    let fs = Fs::default();
+    let mut l = list(&fs, r.to_str().unwrap(), false, 0).await.unwrap();
+    discs::mark(&fs, &discs::Cache::default(), &mut l.entries).await;
     let by: BTreeMap<_, _> = l.entries.iter().map(|e| (e.name.as_str(), e)).collect();
     let e = by["Films-link"];
     assert!(e.dir && e.disc.as_deref() == Some("dvd"), "a link to a folder: {e:?}, want a folder holding a DVD");

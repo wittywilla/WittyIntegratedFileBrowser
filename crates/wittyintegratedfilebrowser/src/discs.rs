@@ -6,12 +6,7 @@
 //! kept by the folder's path and the time it changed: asked again, a folder that hasn't changed is answered
 //! from memory, and one that has is looked at again.
 
-use crate::{
-    host::Browse,
-    kinds::DISC_PARTS,
-    model::Entry,
-    paths,
-};
+use crate::{host::Browse, kinds::DISC_PARTS, model::Entry, paths};
 use std::{
     collections::HashMap,
     sync::{LazyLock, Mutex},

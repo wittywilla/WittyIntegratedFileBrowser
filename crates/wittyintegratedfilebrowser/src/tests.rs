@@ -341,9 +341,17 @@ async fn disc_folders_are_found_for_the_rows_in_view_and_remembered() {
     assert_eq!(cache.len(), 151, "the folder with no time was not kept (the changed one was kept again, under its new time)");
 
     // The shared memory is the module's, and entries are marked in place.
-    let mut entries: Vec<_> = (0..3).map(|i| Entry { name: format!("d{i:03}"), path: paths::join(&dir, &format!("d{i:03}")), dir: true, ..Entry::default() }).collect();
+    let mut entries: Vec<_> = (0..3)
+        .map(|i| Entry { name: format!("d{i:03}"), path: paths::join(&dir, &format!("d{i:03}")), dir: true, ..Entry::default() })
+        .collect();
     entries.push(Entry { name: "x.mkv".into(), path: paths::join(&dir, "x.mkv"), ..Entry::default() });
-    entries.push(Entry { name: "VIDEO_TS".into(), path: paths::join(&dir, "VIDEO_TS"), dir: true, disc: Some("dvd".into()), ..Entry::default() });
+    entries.push(Entry {
+        name: "VIDEO_TS".into(),
+        path: paths::join(&dir, "VIDEO_TS"),
+        dir: true,
+        disc: Some("dvd".into()),
+        ..Entry::default()
+    });
     let before = fs.existed.lock().unwrap().len();
     discs::mark(&fs, &cache, &mut entries).await;
     let marks: Vec<_> = entries.iter().map(|e| e.disc.as_deref()).collect();
@@ -358,9 +366,21 @@ async fn the_discs_route_answers_for_the_folders_asked() {
     make(t.path(), "a/VIDEO_TS", true);
     make(t.path(), "b", true);
     let (fs, cache, dir) = (Fs::default(), discs::Cache::default(), root(&t));
-    let ask = |folders: Vec<(String, Option<i64>)>| DiscsAsk { folders: folders.into_iter().map(|(path, modified)| DiscAsk { path, modified }).collect() };
-    let got = routes::do_discs(&fs, &cache, &ask(vec![(paths::join(&dir, "a"), Some(1)), (paths::join(&dir, "b"), Some(1)), (String::new(), None)])).await.unwrap();
-    assert_eq!(got.0.discs, BTreeMap::from([(paths::join(&dir, "a"), "dvd".to_owned())]), "a folder with no disc is left out, and an empty path is ignored");
+    let ask = |folders: Vec<(String, Option<i64>)>| DiscsAsk {
+        folders: folders.into_iter().map(|(path, modified)| DiscAsk { path, modified }).collect(),
+    };
+    let got = routes::do_discs(
+        &fs,
+        &cache,
+        &ask(vec![(paths::join(&dir, "a"), Some(1)), (paths::join(&dir, "b"), Some(1)), (String::new(), None)]),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        got.0.discs,
+        BTreeMap::from([(paths::join(&dir, "a"), "dvd".to_owned())]),
+        "a folder with no disc is left out, and an empty path is ignored"
+    );
     let many = ask((0..=discs::MOST_ASKED).map(|i| (format!("/x/{i}"), None)).collect());
     let e = routes::do_discs(&fs, &cache, &many).await.unwrap_err();
     assert_eq!((e.status, e.code.as_str()), (400, "WM3002"), "more than 200 at once");

@@ -3,7 +3,7 @@
 // What the window is given and how it asks for a folder, checked without a browser.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { open, optionsFrom } from './pick.ts'
+import { MOST_DISCS, MOST_RECENT, open, openDiscs, optionsFrom, recentFrom, rememberRecent } from './pick.ts'
 
 test('what the page gives the window is checked, and what it leaves out has a default', () => {
   const none = optionsFrom(undefined)
@@ -44,4 +44,27 @@ test('a folder the server may not open is an error carrying what to say; an empt
   await assert.rejects(denied('/m', false), (e) => e instanceof Error && e.data.access === access && /can't open/.test(e.message))
   const empty = open(async () => ({ path: '/m', parent: null, sep: '/', entries: [], note: 'empty-mount', access: { ...access, why: 'empty-mount' } }), [])
   assert.equal((await empty('/m', false)).access.why, 'empty-mount')
+})
+
+test('the folders in view are asked about as a body, a few hundred at a time, and only discs are kept', async () => {
+  const asked = []
+  const ask = async (op, q, body) => {
+    asked.push([op, q, body.folders.length])
+    return { discs: Object.fromEntries(body.folders.slice(0, 2).map((f, i) => [f.path, i ? 'bluray' : 'dvd']).concat([['/odd', 'floppy']])) }
+  }
+  const found = await openDiscs(ask)(Array.from({ length: MOST_DISCS + 5 }, (_, i) => ({ path: `/f${i}`, modified: i })))
+  assert.deepEqual(asked, [['browseDiscs', undefined, MOST_DISCS], ['browseDiscs', undefined, 5]])
+  assert.deepEqual(found, { '/f0': 'dvd', '/f1': 'bluray', [`/f${MOST_DISCS}`]: 'dvd', [`/f${MOST_DISCS + 1}`]: 'bluray' }, 'a kind the module does not know is left out')
+  assert.deepEqual(await openDiscs(async () => ({}))([]), {})
+  assert.deepEqual(await openDiscs(async () => null)([{ path: '/a' }]), {}, 'an empty answer is no discs')
+})
+
+test('recently chosen folders: what the settings hold is checked, and a choice goes first, each folder once', () => {
+  assert.deepEqual(recentFrom({ recent: ['/a', '/b'] }), ['/a', '/b'])
+  for (const bad of [undefined, null, 'x', {}, { recent: 'x' }, { recent: [1, null] }]) assert.deepEqual(recentFrom(bad), [])
+  assert.deepEqual(recentFrom({ recent: ['/a', 3, '', '/a', '/b'] }), ['/a', '/b'])
+  assert.equal(recentFrom({ recent: Array.from({ length: 20 }, (_, i) => `/f${i}`) }).length, MOST_RECENT)
+  assert.deepEqual(rememberRecent(['/a', '/b', '/c'], ['/c', '/z']), ['/c', '/z', '/a', '/b'])
+  assert.equal(rememberRecent(Array.from({ length: 8 }, (_, i) => `/k${i}`), ['/new']).length, MOST_RECENT)
+  assert.equal(rememberRecent(Array.from({ length: 8 }, (_, i) => `/k${i}`), ['/new'])[0], '/new')
 })

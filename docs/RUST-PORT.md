@@ -30,7 +30,7 @@ One crate: `crates/wittyintegratedfilebrowser` (the module). The server's host n
 | `web/index.ts` `register` | nothing: the window is a view (`views.pick` with `gives: "folders"`) |
 | `web/FileBrowser.tsx` props `list`, `onPick`, `onClose` | `web/main.tsx`, `web/pick.ts`: `list` asks the module's routes through `witty.call`; `onPick` is `witty.close({ folders })`; `onClose` is `witty.close()` |
 
-## Tests: Go to Rust (17 Go, 22 in the module, 9 new in `witty-host`, 7 in `npm test`, 55 in `npm run test:browser`)
+## Tests: Go to Rust (17 Go, 25 in the module, 9 new in `witty-host`, 10 in `npm test`, 70 in `npm run test:browser`)
 
 | Go test | Rust test |
 |---|---|
@@ -75,7 +75,7 @@ The Go repo had no web tests. The folder window (IFB-019 to 032) is the same Rea
 | IFB-007 | partly: no helper call; `home` is the host's, which knows the usual folders itself | `places_are_drives_then_usual_folders`, `place_items` |
 | IFB-008 | partly: discovery is `witty-host`'s `places()`, which has no test of its own (it reads the real machine) | `places_are_drives_then_usual_folders` (the mapping) |
 | IFB-009 | full for the sorting, limit, paging and file paths as far as the host's page of 500 goes | `list_folders_first_with_kinds_and_discs`, `list_keeps_folders_past_the_limit`, `list_reads_every_page_the_host_gives`, host `a_file_is_not_a_folder_and_leading_spaces_are_ignored` |
-| IFB-010 | partly: a folder holding a disc is found by looking for `VIDEO_TS` or `BDMV` inside it only in listings of at most 100 folders (Go looked in every one) | `list_follows_links`, `disc_folders_are_found_inside_a_short_listing_only` |
+| IFB-010 | full, and past Go: a folder holding a disc is found by name, and by looking for `VIDEO_TS` or `BDMV` inside it for the rows in view, with no limit on the folder's size (see Beyond Go) | `list_follows_links`, `a_listing_marks_by_name_and_asks_the_host_nothing_more`, `disc_folders_are_found_for_the_rows_in_view_and_remembered`, `the_discs_route_answers_for_the_folders_asked`, `a_page_of_folder_rows_looks_inside_only_the_folders_it_shows`; `test-browser.mjs` IFB-041 (5) |
 | IFB-011 | full | host `hidden_names_on_every_system`, `hidden_entries_are_left_out_unless_asked_for`; `list_folders_first_with_kinds_and_discs` |
 | IFB-012 | full | `files_are_classified_by_their_ending` |
 | IFB-013 | full | `size_counts_like_the_server` |
@@ -84,8 +84,8 @@ The Go repo had no web tests. The folder window (IFB-019 to 032) is the same Rea
 | IFB-016 | full | host `a_folder_that_cannot_be_opened_names_the_user_and_group_in_a_container`, `an_empty_mount_point_in_a_container`; `a_folder_the_host_cannot_read_gets_a_note_in_a_container`, `help_says_which_of_five_things_is_wrong` |
 | IFB-017 | full | host `a_container_is_found_by_what_the_host_says` |
 | IFB-018 | full | host `an_empty_mount_point_in_a_container`, `the_mount_table_escapes_are_undone`, `a_folder_of_hidden_entries_is_not_an_empty_mount` |
-| IFB-019 | full: a modal dialog named by its title, focus in it, Tab kept inside, the page's title and where, defaults, Escape / remote Back / Close / Cancel close it with nothing, no host says so; checked in a real browser | `test-browser.mjs` IFB-019 (5 tests, plus the 3,000-folder list), `pick.test.mjs`, Studio's page test for `close` |
-| IFB-020 | full: groups and titles, drives with label, free space and usage bar, tiles, the page's own places, Recently chosen, a host that gives no places | `test-browser.mjs` IFB-020 (6) |
+| IFB-019 | full: a modal dialog named by its title, focus in it, Tab kept inside, the page's title and where, defaults, Escape / remote Back / Close / Cancel close it with nothing, no host says so; checked in a real browser | `test-browser.mjs` IFB-019 (5 tests, plus the 3,000-folder list, now drawn by row in view: IFB-040, 5), `pick.test.mjs`, Studio's page test for `close` |
+| IFB-020 | full: groups and titles, drives with label, free space and usage bar, tiles, the page's own places, Recently chosen, a host that gives no places | `test-browser.mjs` IFB-020 (6), IFB-042 (5: kept by the server per person, never in the browser) |
 | IFB-021 | full: names, disabled states, history, a new move drops what was ahead, Up, Refresh, Backspace and Alt+Left | `test-browser.mjs` IFB-021 (7) |
 | IFB-022 | full: clickable pieces (Unix and Windows paths), Ctrl+L and click to type with the path selected, Enter, Escape, errors and the tried path, network paths sent as typed and the refusal shown | `test-browser.mjs` IFB-022 (6, one is IFB-006's window half) |
 | IFB-023 | full: filter by name, case-blind, `/` and Ctrl+F, no match message, cleared on a move, kept on refresh | `test-browser.mjs` IFB-023 (3) |
@@ -105,9 +105,15 @@ The Go repo had no web tests. The folder window (IFB-019 to 032) is the same Rea
 | IFB-037 | partly: the module builds for host, `x86_64-pc-windows-msvc` and `x86_64-unknown-linux-gnu` under clippy; arm and BSD targets and an actual run elsewhere are not tried | clippy on three targets |
 | IFB-038 | full: the one capability lists folders and never opens a file; the module calls only `listPlaces` and `listFolder` | `manifest_matches_the_program` |
 
+## Beyond Go
+
+- **Disc folders in any folder, looked for lazily.** Go looked inside every folder of a listing; the first Rust port gave that up above 100 folders. Now the listing marks only by name and asks the host nothing more. The window asks the new admin route `POST /discs` (`browseDiscs`) for the folders it shows, at most 200 a call, after the list stops moving. The module remembers what it found by the folder's path and the time it changed (up to 50,000 folders, then starts over), so scrolling back or opening it again costs the host nothing, and a folder that changed is looked at again. A source page (the Server folders screen) marks only the rows of the page it returns. A big folder costs two host calls only for the folders someone looks at.
+- **A big folder is drawn by its rows in view.** The list keeps every row at a fixed height, draws the rows in view and a few either side (plus the active one), and is as tall as all of them; a screen reader is told the position and the size of the set. 5,000 folders are a few dozen elements. Go drew every row, so a folder of thousands was slow. Home, End, PageUp and PageDown work.
+- **Recently chosen is the person's, kept by the server.** `settings.json` has one person-scoped setting, `recent` (at most 8 folders); the view reads it with `witty.settings.get` and keeps it with `witty.settings.save`, so it follows the person to every device. Nothing is kept in the browser (`test-web.mjs` checks no storage API is used). Go kept six in the browser's storage; there is no migration, as the owner's rule for 0.10 says.
+- **`web/witty.js` is the SDK's bridge at the pinned rev** (it had no `settings` before).
+
 ## Gaps
 
-- **Disc folders** are marked by name (`VIDEO_TS`, `BDMV`, as Go did) and by looking inside, but only in a listing of at most 100 folders: a listing of hundreds would be hundreds of host calls. Go looked in every folder. A disc folder in a very large folder is not marked.
 - **Entry order and `hidden` flag** are the host's. The module trusts the host's sorting (folders first, case-insensitive).
 - **A file's path** lists the folder holding it. The host answers WM4006 (a new code) and the module asks for the parent; that is one more call than Go.
 - **`access`** is given by the host only inside a container on Linux, as before.

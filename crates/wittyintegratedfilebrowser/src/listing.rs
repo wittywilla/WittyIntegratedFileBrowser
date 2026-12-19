@@ -2,13 +2,14 @@
 // Copyright (C) 2026 WittyWilla and contributors
 
 //! A folder's contents as the folder window and the Server folders page read them: what the server's host
-//! lists, with each file's kind, the disc folders marked, the folders and files counted, and a note when
-//! the folder couldn't be read. It only reads: nothing is created, renamed or deleted.
+//! lists, with each file's kind, the folders named for a disc marked, the folders and files counted, and a note
+//! when the folder couldn't be read. Folders that hold a disc are marked by `discs`, for the rows in view.
+//! It only reads: nothing is created, renamed or deleted.
 
 use crate::{
     help,
     host::Browse,
-    kinds::{DISC_PARTS, disc_by_name, file_kind},
+    kinds::{disc_by_name, file_kind},
     model::{Entry, Listing, Place, Places},
     paths,
 };
@@ -26,10 +27,6 @@ pub const MOST_MAX: usize = 20_000;
 
 /// How many entries the host gives in one page.
 const PAGE: i64 = 500;
-
-/// Folders are looked inside for a disc's structure only while a listing has this many or fewer: more
-/// would be that many questions about a folder nobody is choosing a disc from.
-pub const MOST_PROBED: usize = 100;
 
 /// The host's code for "that isn't a folder".
 const NOT_A_FOLDER: &str = "WM4006";
@@ -100,22 +97,7 @@ pub async fn list<B: Browse>(b: &B, path: &str, hidden: bool, max: usize, guide:
             out
         })
         .collect();
-    mark_discs(b, &mut entries).await;
     Ok(Listing { path: at, parent, sep, entries, counts, truncated, note: None, access: None })
-}
-
-/// Marks the folders that hold a disc's structure: a folder named for one, or holding one.
-async fn mark_discs<B: Browse>(b: &B, entries: &mut [Entry]) {
-    let unmarked: Vec<usize> = (0..entries.len()).filter(|&i| entries[i].dir && entries[i].disc.is_none()).collect();
-    if unmarked.is_empty() || unmarked.len() > MOST_PROBED {
-        return;
-    }
-    let asked: Vec<String> = unmarked.iter().flat_map(|&i| DISC_PARTS.map(|(part, _)| paths::join(&entries[i].path, part))).collect();
-    let found = b.exist(asked).await;
-    for (n, &i) in unmarked.iter().enumerate() {
-        let here = &found[n * DISC_PARTS.len()..(n + 1) * DISC_PARTS.len()];
-        entries[i].disc = DISC_PARTS.iter().zip(here).find(|(_, yes)| **yes).map(|((_, disc), _)| (*disc).into());
-    }
 }
 
 /// The drives and the usual folders, in the shape of the window's places: the drives first, then the

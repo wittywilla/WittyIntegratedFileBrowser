@@ -7,14 +7,19 @@ import { createRoot } from 'react-dom/client'
 import FileBrowser from './FileBrowser'
 import type { Listing } from './FileBrowser'
 import { connect } from './witty.js'
-import { open, optionsFrom } from './pick'
+import { open, openDiscs, optionsFrom, recentFrom, rememberRecent } from './pick'
 
 const root = createRoot(document.getElementById('root') as HTMLElement)
 
 async function main() {
   const witty = await connect()
   const o = optionsFrom(witty.params)
-  const list = open((operation, query) => witty.call(operation, { query }) as Promise<never>, o.places)
+  const ask = (operation: string, query?: Record<string, string | number | boolean>, body?: unknown) => witty.call(operation, { query, body }) as Promise<never>
+  const list = open(ask, o.places)
+  const discs = openDiscs(ask)
+  // What this person chose before is kept by the server, with their other settings, so it follows them to
+  // every device. A server that can't say has none to show.
+  const kept = recentFrom(await witty.settings.get().catch(() => null).then((r) => r?.values))
   root.render(
     <FileBrowser
       list={list as (path: string, hidden: boolean) => Promise<Listing>}
@@ -22,8 +27,13 @@ async function main() {
       title={o.title}
       where={o.where}
       groupNames={o.groupNames}
+      discs={discs}
+      recent={kept}
       onClose={() => void witty.close()}
-      onPick={(folders) => void witty.close({ folders })}
+      onPick={async (folders) => {
+        await witty.settings.save({ recent: rememberRecent(kept, folders) }).catch(() => null) // the choice is made; a list that can't be kept isn't a reason to lose it
+        void witty.close({ folders })
+      }}
     />,
   )
 }

@@ -52,15 +52,36 @@ test('every route the window calls is one api.json documents, for administrators
   for (const [path, item] of Object.entries(api.paths)) for (const op of Object.values(item)) documented.set(op.operationId, { path, op })
   const src = read('web/pick.ts')
   const used = [...src.matchAll(/ask\('(\w+)'/g)].map((m) => m[1])
-  assert.deepEqual([...new Set(used)].sort(), ['browseFolder', 'browsePlaces'])
+  assert.deepEqual([...new Set(used)].sort(), ['browseDiscs', 'browseFolder', 'browsePlaces'])
   for (const name of used) assert.equal(documented.get(name)?.op['x-witty-auth'], 'admin', name)
+  // The window asks about the folders in view, a window's worth at a time: the route takes as many as the window sends.
+  const discs = documented.get('browseDiscs')
+  assert.equal(discs.path, '/discs')
+  assert.ok(discs.op.requestBody.required, 'a question about discs has a body')
+  assert.equal(api.components.schemas.DiscsAsk.properties.folders.maxItems, Number(/MOST_DISCS = (\d+)/.exec(src)[1]))
   const params = documented.get('browseFolder').op.parameters.map((p) => p.name)
   for (const sent of ['path', 'showHidden']) assert.ok(params.includes(sent), sent)
-  // Nothing in the window reaches out by itself: no fetch, no storage of a token.
-  for (const f of ['web/main.tsx', 'web/pick.ts', 'web/FileBrowser.tsx']) assert.ok(!/\bfetch\(|XMLHttpRequest|WebSocket|sendBeacon/.test(read(f)), `${f} makes no request of its own`)
+  // Nothing in the window reaches out by itself: no fetch, and nothing kept in the browser. What a person
+  // chose before is the server's, in their settings.
+  for (const f of ['web/main.tsx', 'web/pick.ts', 'web/FileBrowser.tsx']) {
+    assert.ok(!/\bfetch\(|XMLHttpRequest|WebSocket|sendBeacon/.test(read(f)), `${f} makes no request of its own`)
+    assert.ok(!/localStorage|sessionStorage|indexedDB|document\.cookie/.test(read(f)), `${f} keeps nothing in the browser`)
+  }
 })
 
 test('web/witty.js is the SDK bridge, which carries params and close', () => {
   const bridge = read('web/witty.js')
   assert.ok(/params:\s*hello\.params/.test(bridge) && /ask\('close'/.test(bridge), 'a bridge with witty.params and witty.close(result)')
+})
+
+test('what a person chose before is a setting each person has, kept by the server', () => {
+  const settings = JSON.parse(read('settings.json'))
+  const recent = settings.properties.recent
+  assert.deepEqual(Object.keys(settings.properties), ['recent'])
+  assert.equal(recent['x-witty-scope'], 'person')
+  assert.equal(recent.maxItems, Number(/MOST_RECENT = (\d+)/.exec(read('web/pick.ts'))[1]), 'the setting holds as many as the window keeps')
+  assert.deepEqual(recent.default, [])
+  assert.equal(manifest.settings, 'settings.json')
+  assert.ok(/witty\.settings\.get\(\)/.test(read('web/main.tsx')) && /witty\.settings\.save\(/.test(read('web/main.tsx')))
+  assert.ok(/ask\('settings\.get'\)/.test(read('web/witty.js')) && /ask\('settings\.save'/.test(read('web/witty.js')), 'the bridge carries settings')
 })

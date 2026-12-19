@@ -6,6 +6,7 @@
 //! Where the folders are on the server is for its administrators only, so anyone else is answered with nothing.
 
 use crate::{
+    discs::{self, Cache},
     help,
     host::Browse,
     kinds::file_icon,
@@ -58,16 +59,30 @@ pub fn folder_route(path: &str) -> String {
 /// A page of rows, from where the request's cursor says. A limit near the largest number is safe: it is
 /// compared with what's left, never added to where the page starts.
 pub fn page(req: &SourceRequest, all: Vec<Row>) -> SourceAnswer {
-    let start = req.cursor.as_deref().and_then(|c| c.parse::<usize>().ok()).unwrap_or(0).min(all.len());
-    let left = all.len() - start;
+    let total = all.len();
+    let (start, end) = window(req, total);
+    let items: Vec<Row> = all.into_iter().skip(start).take(end - start).collect();
+    SourceAnswer { next: (end < total).then(|| end.to_string()), items, total: Some(total as i64) }
+}
+
+/// Where a page of `total` rows starts and ends.
+fn window(req: &SourceRequest, total: usize) -> (usize, usize) {
+    let start = req.cursor.as_deref().and_then(|c| c.parse::<usize>().ok()).unwrap_or(0).min(total);
+    let left = total - start;
     let take = match req.limit {
         Some(l) if l > 0 => usize::try_from(l).map_or(left, |l| l.min(left)),
         _ => left,
     };
-    let total = all.len();
-    let items: Vec<Row> = all.into_iter().skip(start).take(take).collect();
-    let end = start + items.len();
-    SourceAnswer { next: (end < total).then(|| end.to_string()), items, total: Some(total as i64) }
+    (start, start + take)
+}
+
+/// Looks inside the folders of the rows this page shows for a disc, and only those: a page is a screenful,
+/// the folder may hold hundreds.
+async fn mark_shown<B: Browse>(b: &B, req: &SourceRequest, l: &mut Listing) {
+    let before = 2 + usize::from(l.access.is_some());
+    let (start, end) = window(req, before + l.entries.len());
+    let (from, to) = (start.saturating_sub(before), end.saturating_sub(before));
+    discs::mark(b, Cache::shared(), &mut l.entries[from..to]).await;
 }
 
 fn note(text: &str) -> Row {
@@ -201,7 +216,10 @@ pub async fn answer<B: Browse>(b: &B, admin: bool, source: &str, req: &SourceReq
             rows.extend(help_row(&l));
             rows
         }
-        Ok(l) => folder_rows(&l),
+        Ok(mut l) => {
+            mark_shown(b, req, &mut l).await;
+            folder_rows(&l)
+        }
         Err(p) => vec![note(&why_not(&p))],
     };
     Ok(page(req, rows))

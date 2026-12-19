@@ -7,12 +7,12 @@
 //! that can't be read); the host's own tests are in WittyModule's `witty-host`.
 
 use crate::{
-    help,
+    discs, help,
     host::Browse,
     kinds::{disc_by_name, file_icon, file_kind},
     listing::{self, DEFAULT_MAX},
-    model::Listing,
-    paths,
+    model::{DiscAsk, DiscsAsk, Entry, Listing},
+    paths, routes,
     size::size,
     sources::{self, SOURCE_FOLDER, SOURCE_PLACES},
 };
@@ -32,6 +32,8 @@ struct Fs {
     unreadable: BTreeMap<String, (String, Option<FolderAccess>)>,
     /// Every path the module asked about.
     asked: Mutex<Vec<String>>,
+    /// Every path the module asked the host whether it is there.
+    existed: Mutex<Vec<String>>,
 }
 
 fn hidden(name: &str) -> bool {
@@ -86,6 +88,7 @@ impl Browse for Fs {
     }
 
     async fn exist(&self, paths: Vec<String>) -> Vec<bool> {
+        self.existed.lock().unwrap().extend(paths.iter().cloned());
         paths.iter().map(|p| Path::new(p).exists()).collect()
     }
 }
@@ -279,34 +282,110 @@ async fn list_follows_links() {
     assert_eq!((l.entries[0].name.as_str(), l.entries[1].name.as_str()), ("films", "Films-link"), "folders first");
 }
 
-/// New: the folder that holds a disc is marked by looking inside it, but not in a listing of hundreds of
-/// folders; a folder named for the disc's structure is marked by its name.
+/// New: a listing marks a folder named for a disc's structure by its name and asks the host nothing more; the
+/// folders that hold one are found by `discs`, for the folders in view, with no limit on the folder's size.
 #[tokio::test]
-async fn disc_folders_are_found_inside_a_short_listing_only() {
+async fn a_listing_marks_by_name_and_asks_the_host_nothing_more() {
     let t = tempfile::tempdir().unwrap();
     make(t.path(), "BDMV", true);
     make(t.path(), "VIDEO_TS", true);
+    for i in 0..300 {
+        make(t.path(), &format!("d{i:03}"), true);
+    }
+    make(t.path(), "d000/VIDEO_TS", true);
     let fs = Fs::default();
     let l = list(&fs, &root(&t), false, 0).await.unwrap();
-    let discs: Vec<_> = l.entries.iter().map(|e| (e.name.as_str(), e.disc.as_deref())).collect();
-    assert_eq!(discs[0].1, Some("bluray"));
-    assert!(discs.contains(&("VIDEO_TS", Some("dvd"))));
-    assert_eq!(disc_by_name("video_ts"), Some("dvd"));
-    assert_eq!(disc_by_name("Bdmv"), Some("bluray"));
-    assert_eq!(disc_by_name("Movies"), None);
+    let marked: Vec<_> = l.entries.iter().filter_map(|e| e.disc.as_deref().map(|d| (e.name.as_str(), d))).collect();
+    assert_eq!(marked, [("BDMV", "bluray"), ("VIDEO_TS", "dvd")], "folders named for a disc, and no others");
+    assert!(fs.existed.lock().unwrap().is_empty(), "a listing of 300 folders asked the host whether anything was inside");
+    assert_eq!((disc_by_name("video_ts"), disc_by_name("Bdmv"), disc_by_name("Movies")), (Some("dvd"), Some("bluray"), None));
+}
 
-    let big = tempfile::tempdir().unwrap();
-    for i in 0..(listing::MOST_PROBED + 1) {
-        make(big.path(), &format!("d{i:03}"), true);
+/// New: the folders in view are looked inside, 2 questions each; the answer is kept by folder and time it
+/// changed, so asking again costs the host nothing and a folder that changed is looked at again. There is no
+/// cap on how many folders a listing may have: only on how many one question is about.
+#[tokio::test]
+async fn disc_folders_are_found_for_the_rows_in_view_and_remembered() {
+    let t = tempfile::tempdir().unwrap();
+    for i in 0..150 {
+        make(t.path(), &format!("d{i:03}"), true);
     }
-    make(big.path(), "d000/VIDEO_TS", true);
-    let l = list(&fs, &root(&big), false, 0).await.unwrap();
-    assert!(l.entries.iter().all(|e| e.disc.is_none()), "a long listing isn't looked inside");
-    let few = tempfile::tempdir().unwrap();
-    make(few.path(), "d000/VIDEO_TS", true);
-    make(few.path(), "d001", true);
-    let l = list(&fs, &root(&few), false, 0).await.unwrap();
-    assert_eq!((l.entries[0].disc.as_deref(), l.entries[1].disc.as_deref()), (Some("dvd"), None));
+    make(t.path(), "d000/VIDEO_TS", true);
+    make(t.path(), "d149/BDMV", true);
+    let (fs, cache, dir) = (Fs::default(), discs::Cache::default(), root(&t));
+    let all: Vec<(String, Option<i64>)> = (0..150).map(|i| (paths::join(&dir, &format!("d{i:03}")), Some(1000 + i))).collect();
+
+    let found = discs::find(&fs, &cache, &all).await;
+    assert_eq!((found[0], found[1], found[149]), (Some("dvd"), None, Some("bluray")), "all 150 are looked at, none skipped");
+    assert_eq!(found.iter().flatten().count(), 2);
+    assert_eq!(fs.existed.lock().unwrap().len(), 300, "two questions for each folder");
+    assert_eq!(cache.len(), 150);
+
+    let again = discs::find(&fs, &cache, &all).await;
+    assert_eq!(again, found, "the same answers");
+    assert_eq!(fs.existed.lock().unwrap().len(), 300, "asked again, the host was asked nothing");
+
+    // One folder changed (a new time): only it is looked at again, and a disc added to it is found.
+    make(t.path(), "d001/BDMV", true);
+    let mut changed = all.clone();
+    changed[1].1 = Some(5000);
+    let found = discs::find(&fs, &cache, &changed).await;
+    assert_eq!(found[1], Some("bluray"));
+    assert_eq!(fs.existed.lock().unwrap().len(), 302, "two more questions, for the one folder that changed");
+
+    // With no time to go by nothing is kept, so the folder is looked at every time.
+    let unknown = vec![(paths::join(&dir, "d002"), None)];
+    discs::find(&fs, &cache, &unknown).await;
+    discs::find(&fs, &cache, &unknown).await;
+    assert_eq!(fs.existed.lock().unwrap().len(), 306);
+    assert_eq!(cache.len(), 151, "the folder with no time was not kept (the changed one was kept again, under its new time)");
+
+    // The shared memory is the module's, and entries are marked in place.
+    let mut entries: Vec<_> = (0..3).map(|i| Entry { name: format!("d{i:03}"), path: paths::join(&dir, &format!("d{i:03}")), dir: true, ..Entry::default() }).collect();
+    entries.push(Entry { name: "x.mkv".into(), path: paths::join(&dir, "x.mkv"), ..Entry::default() });
+    entries.push(Entry { name: "VIDEO_TS".into(), path: paths::join(&dir, "VIDEO_TS"), dir: true, disc: Some("dvd".into()), ..Entry::default() });
+    let before = fs.existed.lock().unwrap().len();
+    discs::mark(&fs, &cache, &mut entries).await;
+    let marks: Vec<_> = entries.iter().map(|e| e.disc.as_deref()).collect();
+    assert_eq!(marks, [Some("dvd"), Some("bluray"), None, None, Some("dvd")], "files and already marked folders are left alone");
+    assert_eq!(fs.existed.lock().unwrap().len() - before, 6, "three folders, two questions each (no time, so asked)");
+}
+
+/// The route: only what is found comes back, by path, and a question is about at most 200 folders.
+#[tokio::test]
+async fn the_discs_route_answers_for_the_folders_asked() {
+    let t = tempfile::tempdir().unwrap();
+    make(t.path(), "a/VIDEO_TS", true);
+    make(t.path(), "b", true);
+    let (fs, cache, dir) = (Fs::default(), discs::Cache::default(), root(&t));
+    let ask = |folders: Vec<(String, Option<i64>)>| DiscsAsk { folders: folders.into_iter().map(|(path, modified)| DiscAsk { path, modified }).collect() };
+    let got = routes::do_discs(&fs, &cache, &ask(vec![(paths::join(&dir, "a"), Some(1)), (paths::join(&dir, "b"), Some(1)), (String::new(), None)])).await.unwrap();
+    assert_eq!(got.0.discs, BTreeMap::from([(paths::join(&dir, "a"), "dvd".to_owned())]), "a folder with no disc is left out, and an empty path is ignored");
+    let many = ask((0..=discs::MOST_ASKED).map(|i| (format!("/x/{i}"), None)).collect());
+    let e = routes::do_discs(&fs, &cache, &many).await.unwrap_err();
+    assert_eq!((e.status, e.code.as_str()), (400, "WM3002"), "more than 200 at once");
+    assert!(routes::do_discs(&fs, &cache, &ask((0..discs::MOST_ASKED).map(|i| (format!("/x/{i}"), None)).collect())).await.is_ok());
+}
+
+/// A page of the Server folders page looks inside only the folders it shows.
+#[tokio::test]
+async fn a_page_of_folder_rows_looks_inside_only_the_folders_it_shows() {
+    let t = tempfile::tempdir().unwrap();
+    for i in 0..60 {
+        make(t.path(), &format!("d{i:02}"), true);
+    }
+    make(t.path(), "d01/VIDEO_TS", true);
+    make(t.path(), "d59/BDMV", true);
+    let (fs, dir) = (Fs::default(), root(&t));
+    // here, up, then the folders: rows 2 to 6 are d00 to d03 (a page of five rows starting at 2).
+    let a = sources::answer(&fs, true, SOURCE_FOLDER, &ask_at(&dir, Some(5), Some("2"))).await.unwrap();
+    assert_eq!(a.items.len(), 5);
+    assert_eq!(fs.existed.lock().unwrap().len(), 10, "five folders shown, two questions each, not 120");
+    let subs: Vec<_> = a.items.iter().map(|i| i.get("subtitle").and_then(Value::as_str)).collect();
+    assert_eq!(subs, [None, Some("A DVD"), None, None, None], "d01 holds a DVD");
+    // The last page has the last folder.
+    let a = sources::answer(&fs, true, SOURCE_FOLDER, &ask_at(&dir, Some(5), Some("57"))).await.unwrap();
+    assert_eq!(a.items.last().unwrap()["subtitle"], "A Blu-ray");
 }
 
 // ---- file kinds (IFB-012: Go had no test)
@@ -359,6 +438,10 @@ fn files_are_classified_by_their_ending() {
 }
 
 // ---- sdui_test.go
+
+fn ask_at(path: &str, limit: Option<i64>, cursor: Option<&str>) -> SourceRequest {
+    ask(Some(path), limit, cursor)
+}
 
 fn ask(path: Option<&str>, limit: Option<i64>, cursor: Option<&str>) -> SourceRequest {
     let mut r = SourceRequest { limit, cursor: cursor.map(Into::into), ..Default::default() };
@@ -870,12 +953,17 @@ fn manifest_matches_the_program() {
         (v["display"].as_str(), v["gives"].as_str(), v["title"].as_str(), v["fallback"].as_bool()),
         (Some("dialog"), Some("folders"), Some("Browse folders"), Some(false))
     );
-    // It claims no data, no jobs and no events of its own.
-    for k in ["data", "events", "settings", "provides", "uses"] {
+    // It claims no data, no jobs and no events of its own; its one setting is each person's recent folders.
+    for k in ["data", "events", "provides", "uses"] {
         assert!(m.get(k).is_none(), "{k}");
     }
+    assert_eq!(m["settings"], "settings.json");
+    let settings: Value = serde_json::from_str(include_str!("../../../settings.json")).unwrap();
+    let props = settings["properties"].as_object().unwrap();
+    assert_eq!(props.keys().collect::<Vec<_>>(), ["recent"]);
+    assert_eq!((props["recent"]["x-witty-scope"].as_str(), props["recent"]["maxItems"].as_i64()), (Some("person"), Some(8)));
     assert!(m["extends"].is_null());
-    // Its routes document names the two routes the window calls, for administrators.
+    // Its routes document names the routes the window calls, for administrators.
     let api: Value = serde_json::from_str(include_str!("../../../api.json")).unwrap();
     let ops: Vec<(String, String)> = api["paths"]
         .as_object()
@@ -888,7 +976,14 @@ fn manifest_matches_the_program() {
                 .map(move |op| (path.clone(), format!("{} {}", op["operationId"].as_str().unwrap(), op["x-witty-auth"].as_str().unwrap())))
         })
         .collect();
-    assert_eq!(ops, [("/folder".into(), "browseFolder admin".into()), ("/places".into(), "browsePlaces admin".into())]);
+    assert_eq!(
+        ops,
+        [
+            ("/discs".into(), "browseDiscs admin".into()),
+            ("/folder".into(), "browseFolder admin".into()),
+            ("/places".into(), "browsePlaces admin".into())
+        ]
+    );
     // The package's version is the one every file says.
     let cargo = include_str!("../../../Cargo.toml");
     assert!(cargo.contains(&format!("version = \"{}\"", m["version"].as_str().unwrap())));

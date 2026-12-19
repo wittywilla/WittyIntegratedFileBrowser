@@ -29,7 +29,7 @@ export function optionsFrom(params: unknown): Options {
   return { multiple: p.multiple !== false, title: text(p.title, 'Browse folders'), where: typeof p.where === 'string' && p.where.length <= 100 ? p.where : 'on the server', groupNames, places }
 }
 
-type Ask = (operation: 'browsePlaces' | 'browseFolder', query?: Record<string, string | number | boolean>) => Promise<unknown>
+type Ask = (operation: 'browsePlaces' | 'browseFolder' | 'browseDiscs', query?: Record<string, string | number | boolean>, body?: unknown) => Promise<unknown>
 
 /**
  * The window's `list(path, hidden)`: '' is where to start (the drives and usual folders, then the places
@@ -48,4 +48,36 @@ export function open(ask: Ask, extra: Place[]): (path: string, hidden: boolean) 
     }
     return l
   }
+}
+
+/** The most folders one question about discs is about (the module refuses more). */
+export const MOST_DISCS = 200
+
+/**
+ * The window's `discs(folders)`: which of the folders in view hold a DVD or a Blu-ray, by path. The module
+ * looks inside them, and remembers what it found by the folder and the time it changed.
+ */
+export function openDiscs(ask: Ask): (folders: { path: string; modified?: number }[]) => Promise<Record<string, 'dvd' | 'bluray'>> {
+  return async (folders) => {
+    const found: Record<string, 'dvd' | 'bluray'> = {}
+    for (let i = 0; i < folders.length; i += MOST_DISCS) {
+      const got = (await ask('browseDiscs', undefined, { folders: folders.slice(i, i + MOST_DISCS) })) as { discs?: Record<string, string> }
+      for (const [path, disc] of Object.entries(got?.discs || {})) if (disc === 'dvd' || disc === 'bluray') found[path] = disc
+    }
+    return found
+  }
+}
+
+/** How many recently chosen folders are kept. */
+export const MOST_RECENT = 8
+
+/** The person's recently chosen folders, from their settings (`values.recent`); anything else is none. */
+export function recentFrom(values: unknown): string[] {
+  const r = (values as { recent?: unknown } | null | undefined)?.recent
+  return Array.isArray(r) ? [...new Set(r.filter((p): p is string => typeof p === 'string' && p !== ''))].slice(0, MOST_RECENT) : []
+}
+
+/** What to keep after folders are chosen: those, newest first, then what was kept, each once. */
+export function rememberRecent(kept: string[], chosen: string[]): string[] {
+  return [...new Set([...chosen, ...kept])].slice(0, MOST_RECENT)
 }

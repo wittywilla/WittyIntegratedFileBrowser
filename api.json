@@ -5,6 +5,26 @@
     "version": "1.0.0"
   },
   "paths": {
+    "/discs": {
+      "post": {
+        "operationId": "browseDiscs",
+        "summary": "Which of these folders hold a DVD or a Blu-ray.",
+        "description": "For administrators. The window asks for the folders it shows, up to 200 at a time, and the module looks inside each for VIDEO_TS or BDMV: two questions to the server for a folder. What it finds is kept by the folder's path and the time it changed, so asking again costs the server nothing and a folder that changed is looked at again. Only folders that hold a disc are in the answer. It only reads.",
+        "x-witty-auth": "admin",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/DiscsAsk" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "The folders that hold a disc.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Discs" } } }
+          },
+          "400": { "$ref": "#/components/responses/Problem" },
+          "403": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
     "/folder": {
       "get": {
         "operationId": "browseFolder",
@@ -85,6 +105,31 @@
           "detail": { "type": "string" },
           "code": { "type": "string" },
           "fix": { "type": "string" }
+        }
+      },
+      "DiscsAsk": {
+        "type": "object",
+        "required": ["folders"],
+        "properties": {
+          "folders": {
+            "type": "array",
+            "maxItems": 200,
+            "items": {
+              "type": "object",
+              "required": ["path"],
+              "properties": {
+                "path": { "type": "string", "minLength": 1, "maxLength": 4096 },
+                "modified": { "type": "integer", "description": "When the folder changed, Unix seconds, as its listing said: an answer is kept for it." }
+              }
+            }
+          }
+        }
+      },
+      "Discs": {
+        "type": "object",
+        "required": ["discs"],
+        "properties": {
+          "discs": { "type": "object", "description": "The kind of disc, by the folder's path. A folder with none is left out.", "additionalProperties": { "enum": ["dvd", "bluray"] } }
         }
       },
       "Place": {

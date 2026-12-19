@@ -128,3 +128,27 @@ pub struct Listing {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub access: Option<Note>,
 }
+
+/// One folder the window asks whether it holds a disc.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct DiscAsk {
+    /// Its whole path.
+    pub path: String,
+    /// When it changed, in Unix seconds, as the listing said: an answer is kept for it.
+    #[serde(default)]
+    pub modified: Option<i64>,
+}
+
+/// What `browseDiscs` is asked: the folders in view.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct DiscsAsk {
+    /// At most 200.
+    pub folders: Vec<DiscAsk>,
+}
+
+/// The answer to `browseDiscs`: for each folder that holds a disc, which kind (`dvd` or `bluray`), by path.
+/// A folder that holds none is left out.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct Discs {
+    pub discs: BTreeMap<String, String>,
+}

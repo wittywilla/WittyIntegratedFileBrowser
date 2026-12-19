@@ -5,15 +5,16 @@
 //! at it. Only an administrator is answered: the host refuses anyone else.
 
 use crate::{
+    discs::{self, Cache},
     help,
     host::{Browse, CxBrowse},
     listing,
-    model::{Listing, Places},
+    model::{Discs, DiscsAsk, Listing, Places},
 };
 use serde::Deserialize;
 use witty::{
     Cx, Problem,
-    web::{Json, Query, Router, get},
+    web::{Json, Query, Router, get, post},
 };
 
 /// What `browseFolder` is asked.
@@ -48,6 +49,19 @@ pub async fn do_folder<B: Browse>(b: &B, q: &FolderQuery) -> Result<Json<Listing
     Ok(Json(listing::list(b, &q.path, q.show_hidden.unwrap_or(false), q.max_entries.unwrap_or(0), &guide).await?))
 }
 
+/// POST /discs: which of these folders hold a DVD or a Blu-ray, found by looking inside and remembered by
+/// the folder and the time it changed. The window asks for the rows it shows.
+pub async fn do_discs<B: Browse>(b: &B, cache: &Cache, ask: &DiscsAsk) -> Result<Json<Discs>, Problem> {
+    if ask.folders.len() > discs::MOST_ASKED {
+        return Err(Problem::mismatch(format!("ask about at most {} folders at once", discs::MOST_ASKED)));
+    }
+    let folders: Vec<(String, Option<i64>)> =
+        ask.folders.iter().filter(|f| !f.path.trim().is_empty()).map(|f| (f.path.clone(), f.modified)).collect();
+    let found = discs::find(b, cache, &folders).await;
+    let discs = folders.into_iter().zip(found).filter_map(|((path, _), d)| d.map(|d| (path, d.to_owned()))).collect();
+    Ok(Json(Discs { discs }))
+}
+
 async fn places(cx: Cx) -> Result<Json<Places>, Problem> {
     do_places(&CxBrowse(&cx)).await
 }
@@ -56,7 +70,11 @@ async fn folder(cx: Cx, Query(q): Query<FolderQuery>) -> Result<Json<Listing>, P
     do_folder(&CxBrowse(&cx), &q).await
 }
 
+async fn discs_of(cx: Cx, Json(ask): Json<DiscsAsk>) -> Result<Json<Discs>, Problem> {
+    do_discs(&CxBrowse(&cx), Cache::shared(), &ask).await
+}
+
 /// The routes of `api.json`.
 pub fn router() -> Router {
-    Router::new().route("/places", get(places)).route("/folder", get(folder))
+    Router::new().route("/places", get(places)).route("/folder", get(folder)).route("/discs", post(discs_of))
 }

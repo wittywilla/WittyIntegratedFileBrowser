@@ -71,7 +71,9 @@
 .fx-summary { margin-right: auto; font-size: 13px; }
 .fx-check { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--fx-fg2); cursor: pointer; }
 .fx-check input { accent-color: var(--fx-accent); }
-.fx-list { overflow-y: auto; padding: 4px 6px 8px; outline: none; min-height: 0; }
+.fx-list { position: relative; overflow-y: auto; padding: 4px 6px 8px; outline: none; min-height: 0; }
+.fx-rows { position: relative; }
+.fx-rows > .fx-row { position: absolute; left: 0; right: 0; height: 40px; min-height: 0; box-sizing: border-box; }
 .fx-row { display: grid; grid-template-columns: 34px minmax(0, 1fr) 120px 80px; align-items: center; gap: 8px; min-height: 40px; padding: 0 8px; border-radius: 8px; cursor: default; }
 .fx-row-head { position: sticky; top: 0; z-index: 1; min-height: 30px; background: var(--fx-bg2); font-size: 11.5px; font-weight: 700; color: var(--fx-fg3); text-transform: uppercase; letter-spacing: .05em; }
 .fx-row.dir { cursor: pointer; }

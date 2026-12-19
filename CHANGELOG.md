@@ -3,6 +3,12 @@
 What changed in WittyIntegratedFileBrowser, newest first. What changed before it had a repository of its own is in the
 [WittyMediaServer changelog](https://github.com/wittywilla/WittyMediaServer/blob/master/CHANGELOG.md).
 
+## Unreleased
+
+- **Disc folders are found in any folder.** The window asks for the folders in view, after the list stops moving, and the module remembers each answer by the folder and the time it changed. The old limit of 100 folders in a listing is gone. New admin route `browseDiscs`.
+- **Big folders scroll lightly.** Only the rows in view are drawn, so a folder of thousands is as quick as one of ten. Home, End, PageUp and PageDown move through the list.
+- **Recently chosen folders are kept by the server for each person** (a person setting), so they follow you to every device. The browser's own storage is no longer used; the old list there is not carried over.
+
 ## 0.6.0
 
 **Rewritten for module API 7, with no Go left.** The server's host now lists the folders (the `files.browse` capability); the module keeps a small Rust program for file kinds, disc folders, sizes and what to say about a container. The folder window is the module's view `pick`, a dialog that gives folders, which the server's Browse folders button opens. For WittyMediaServer 0.10.0-alpha and later; servers 0.9.x keep the 0.5.x line. The Server folders page is a screens file.

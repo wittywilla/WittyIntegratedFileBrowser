@@ -19,9 +19,10 @@
 //! WittyIntegratedFileBrowser, a module for WittyMediaServer (module API 7): lets an administrator choose
 //! the server's folders from any device. The server's host does the listing (the capability
 //! `files.browse`); this module names what is in a folder (kinds of file, disc folders, sizes), answers
-//! the sources of the Server folders page, serves the folder window's two routes, and says what to do
+//! the sources of the Server folders page, serves the folder window's three routes, and says what to do
 //! when a container can't read a folder. It only reads: nothing is created, renamed or deleted.
 
+mod discs;
 mod help;
 mod host;
 mod kinds;

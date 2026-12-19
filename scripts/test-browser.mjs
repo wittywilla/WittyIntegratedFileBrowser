@@ -36,7 +36,12 @@ addEventListener('DOMContentLoaded', () => {
     const reply = (x) => ch.port1.postMessage({ jsonrpc: '2.0', id: m.id, ...x })
     if (m.method === 'hello') return reply({ result: { params } })
     if (m.method === 'call') {
-      const r = await window.__call(m.params.operation, m.params.query || null)
+      const r = await window.__call(m.params.operation, m.params.query || null, m.params.body ?? null)
+      return reply(r.error ? { error: r.error } : { result: r.result })
+    }
+    // The person's own settings, which the server keeps: what the window gets and saves is the fake's.
+    if (m.method === 'settings.get' || m.method === 'settings.save') {
+      const r = await window.__settings(m.method === 'settings.get' ? 'get' : 'save', m.params ? m.params.values : null)
       return reply(r.error ? { error: r.error } : { result: r.result })
     }
     if (m.method === 'close') { await window.__close(m.params ? m.params.result ?? null : undefined); return reply({ result: null }) }
@@ -134,15 +139,37 @@ after(async () => {
  * Refused), `places` is what browsePlaces answers, `params` what the opening page gave.
  * Returns the frame to look at and what the host saw.
  */
-async function openWindow({ fs = baseFs(), places = PLACES, params, context, handler } = {}) {
+async function openWindow({ fs = baseFs(), places = PLACES, params, context, handler, settings = {}, discs } = {}) {
   const browser = await launch()
   const ctx = context || (await browser.newContext({ viewport: { width: 1200, height: 800 }, reducedMotion: 'reduce' }))
   ctx.setDefaultTimeout(8000)
   const page = await ctx.newPage()
   const calls = []
+  const discCalls = []
   let answered = 0
   const closes = []
-  await page.exposeFunction('__call', async (op, query) => {
+  const saved = [] // every save of the person's settings, in order
+  // The person's settings as the server keeps them: only `recent`, a list of at most 8 texts. A save of
+  // anything else is refused as the host refuses it (WM3002), and nothing is kept.
+  await page.exposeFunction('__settings', (method, values) => {
+    if (settings.__fail) return { error: { message: 'The settings are not there', data: { code: 'WM3002', status: 400 } } }
+    if (method === 'get') return { result: { values: { recent: [], ...settings } } }
+    const bad = Object.keys(values || {}).some((k) => k !== 'recent') || !Array.isArray(values.recent) || values.recent.length > 8 || values.recent.some((x) => typeof x !== 'string')
+    if (bad) return { error: { message: 'That setting does not fit', data: { code: 'WM3002', status: 400 } } }
+    saved.push(values)
+    Object.assign(settings, values)
+    return { result: { values: { recent: [], ...settings } } }
+  })
+  await page.exposeFunction('__call', async (op, query, body) => {
+    // Which folders hold a disc isn't a folder asked for: it is kept apart, so that what the window asked
+    // the host for is only places and folders.
+    if (op === 'browseDiscs') {
+      discCalls.push(body.folders)
+      try {
+        if (discs) return { result: await discs(body.folders) }
+        return { result: { discs: {} } }
+      } catch (x) { return { error: { message: x.message, data: x.data } } }
+    }
     calls.push({ op, query })
     try {
       if (handler) { const h = await handler(op, query); if (h !== undefined) return { result: h } }
@@ -157,7 +184,7 @@ async function openWindow({ fs = baseFs(), places = PLACES, params, context, han
   await page.goto(`${base}/host.html${params ? `?p=${encodeURIComponent(JSON.stringify(params))}` : ''}`)
   const v = page
   const win = v.getByRole('dialog', { name: 'Browse folders' })
-  return { browser, ctx, page, v, win, calls, answered: () => answered, closes, folderCalls: () => calls.filter((c) => c.op === 'browseFolder').map((c) => c.query) }
+  return { browser, ctx, page, v, win, calls, discCalls, settings, saved, answered: () => answered, closes, folderCalls: () => calls.filter((c) => c.op === 'browseFolder').map((c) => c.query) }
 }
 
 const done = (w) => w.browser.close()
@@ -193,6 +220,7 @@ describe('IFB-019 the window opens as a dialog the page configures', () => {
       assert.match(await w.v.locator('.fx-title').innerText(), /Pick a library folder\s+on the NAS box/)
       assert.equal(await dlg.evaluate((d) => d === document.activeElement), true, 'focus is in the dialog')
       assert.deepEqual(w.calls.map((c) => c.op), ['browsePlaces'], 'the first thing it asks for is the places')
+      assert.deepEqual(w.discCalls, [], 'and it looks inside no folder')
     } finally { await done(w) }
   })
 
@@ -301,6 +329,7 @@ describe('IFB-020 the places list', () => {
       await w.v.getByRole('button', { name: 'Use this folder' }).click()
       await waitUntil(() => w.closes.length === 1)
       assert.deepEqual(w.closes, [{ folders: ['/media/movies'] }])
+      assert.deepEqual(w.settings.recent, ['/media/movies'], 'the server has them, in the person\'s settings')
       await w.page.reload()
       const recent = w.v.locator('.fx-group', { has: w.v.locator('.fx-group-title', { hasText: 'Recently chosen' }) })
       await recent.waitFor()
@@ -1083,12 +1112,266 @@ describe('IFB-032 the summary line and the list\'s states', () => {
     fs['/media/movies'] = listing('/media/movies', many, { truncated: true })
     const w = await openWindow({ fs })
     try {
-      w.ctx.setDefaultTimeout(60000) // three thousand rows are drawn at once, which a busy machine takes a while over
       await open(w, 'Movies')
       await summary(w).filter({ hasText: 'showing the first 3,000' }).waitFor()
-      assert.equal(await list(w).getByRole('option').count(), 3000)
+      assert.ok(await list(w).getByRole('option').count() < 100, 'only the rows in view are drawn')
       await w.v.getByRole('textbox', { name: 'Filter this folder' }).fill('2999')
       assert.deepEqual(await rowNames(w), ['folder 2999'])
+    } finally { await done(w) }
+  })
+})
+
+// ---------------------------------------------------------------- IFB-040: rows drawn only in view
+
+const BIG = (n, extra = {}) => {
+  const fs = baseFs()
+  fs['/media/movies'] = listing('/media/movies', Array.from({ length: n }, (_, i) => e.dir(`folder ${String(i).padStart(5, '0')}`, `/media/movies/f${i}`, { modified: 1700000000 + i, ...extra })), { truncated: false })
+  return fs
+}
+const scrollTo = (w, top) => list(w).evaluate((l, t) => { l.scrollTop = t }, top)
+const drawnNames = (w) => list(w).getByRole('option').evaluateAll((os) => os.map((o) => o.querySelector('.fx-name > :first-child').textContent))
+
+describe('IFB-040 a big folder draws only the rows in view', () => {
+  test('5000 folders are 5000 rows to a screen reader, and a few dozen in the page', async () => {
+    const w = await openWindow({ fs: BIG(5000) })
+    try {
+      await open(w, 'Movies')
+      const options = list(w).getByRole('option')
+      await options.first().waitFor()
+      const drawn = await options.count()
+      assert.ok(drawn > 5 && drawn < 80, `${drawn} rows are in the page`)
+      assert.equal(await options.first().getAttribute('aria-setsize'), '5000')
+      assert.equal(await options.first().getAttribute('aria-posinset'), '1')
+      assert.equal(await summary(w).innerText(), '5000 folders', 'the summary counts them all')
+      assert.equal(await list(w).evaluate((l) => l.querySelector('.fx-rows').getBoundingClientRect().height), 5000 * 40, 'the list is as tall as all of them, so it scrolls as if all were there')
+    } finally { await done(w) }
+  })
+
+  test('scrolling draws the rows that come into view and drops the ones that left; the end of the list is reachable', async () => {
+    const w = await openWindow({ fs: BIG(5000) })
+    try {
+      await open(w, 'Movies')
+      await list(w).getByRole('option').first().waitFor()
+      await scrollTo(w, 2500 * 40)
+      await w.v.getByRole('option', { name: /^folder 02510,/ }).waitFor()
+      const names = await drawnNames(w)
+      assert.ok(!names.includes('folder 00000') && names.length < 80, 'the rows left behind are gone')
+      assert.equal(await w.v.getByRole('option', { name: /^folder 02510,/ }).getAttribute('aria-posinset'), '2511')
+      await scrollTo(w, 5000 * 40)
+      await w.v.getByRole('option', { name: /^folder 04999,/ }).waitFor()
+      await scrollTo(w, 0)
+      await w.v.getByRole('option', { name: /^folder 00000,/ }).waitFor()
+    } finally { await done(w) }
+  })
+
+  test('the keyboard walks a big list: End, Home, PageDown and the arrows keep the active row drawn and in view', async () => {
+    const w = await openWindow({ fs: BIG(5000) })
+    try {
+      await open(w, 'Movies')
+      await list(w).getByRole('option').first().waitFor()
+      await list(w).focus()
+      const active = () => list(w).evaluate((l) => document.getElementById(l.getAttribute('aria-activedescendant')).getAttribute('aria-label'))
+      const inView = () => list(w).evaluate((l) => {
+        const row = document.getElementById(l.getAttribute('aria-activedescendant')).getBoundingClientRect(), box = l.getBoundingClientRect()
+        return row.top >= box.top - 1 && row.bottom <= box.bottom + 1
+      })
+      await w.page.keyboard.press('End')
+      await waitUntil(async () => (await active()) === 'folder 04999, folder' && (await inView()))
+      await w.page.keyboard.press('Home')
+      await waitUntil(async () => (await active()) === 'folder 00000, folder' && (await inView()))
+      await w.page.keyboard.press('PageDown')
+      const afterPage = await active()
+      assert.notEqual(afterPage, 'folder 00000, folder')
+      assert.ok(await inView(), 'a page down leaves the row in view')
+      for (let i = 0; i < 40; i++) await w.page.keyboard.press('ArrowDown')
+      assert.ok(await inView(), 'forty arrows down leave the row in view')
+      const n = Number(/folder (\d+),/.exec(await active())[1])
+      assert.ok(n > 40, `the active row moved on to ${n}`)
+      await w.page.keyboard.press('PageUp')
+      assert.ok(await inView())
+    } finally { await done(w) }
+  })
+
+  test('a folder ticked and then scrolled out of the page stays ticked, and Use gives it', async () => {
+    const w = await openWindow({ fs: BIG(3000) })
+    try {
+      await open(w, 'Movies')
+      await w.v.getByRole('option', { name: /^folder 00002,/ }).click()
+      await scrollTo(w, 2000 * 40)
+      await w.v.getByRole('option', { name: /^folder 02000,/ }).waitFor()
+      assert.equal(await w.v.getByRole('option', { name: /^folder 00002,/ }).count(), 0, 'it is out of the page')
+      await w.v.getByRole('option', { name: /^folder 02001,/ }).click()
+      assert.match(await w.v.locator('.fx-hint').innerText(), /^2 folders ticked/)
+      await scrollTo(w, 0)
+      assert.equal(await w.v.getByRole('option', { name: /^folder 00002,/ }).getAttribute('aria-selected'), 'true', 'back in view it is still ticked')
+      await w.v.getByRole('button', { name: 'Use 2 ticked folders' }).click()
+      await waitUntil(() => w.closes.length === 1)
+      assert.deepEqual(w.closes, [{ folders: ['/media/movies/f2', '/media/movies/f2001'] }])
+    } finally { await done(w) }
+  })
+
+  test('a new folder, filter or order starts at the top; a short folder has no gap', async () => {
+    const w = await openWindow({ fs: BIG(2000) })
+    try {
+      await open(w, 'Movies')
+      await list(w).getByRole('option').first().waitFor()
+      await scrollTo(w, 1500 * 40)
+      await w.v.getByRole('option', { name: /^folder 01500,/ }).waitFor()
+      await w.v.getByRole('textbox', { name: 'Filter this folder' }).fill('folder 0000')
+      await waitUntil(async () => (await rowNames(w)).length === 10)
+      assert.equal(await list(w).evaluate((l) => l.scrollTop), 0)
+      assert.equal(await list(w).getByRole('option').count(), 10)
+    } finally { await done(w) }
+  })
+})
+
+// ---------------------------------------------------------------- IFB-041: disc folders, looked for lazily
+
+describe('IFB-041 disc folders are looked for in the rows in view, once', () => {
+  // 150 folders: more than the 100 that a listing used to look inside, with discs at both ends.
+  const fsOf = () => {
+    const fs = baseFs()
+    fs['/media/movies'] = listing('/media/movies', Array.from({ length: 150 }, (_, i) => e.dir(`d${String(i).padStart(3, '0')}`, `/media/movies/d${i}`, { modified: 1700000000 + i })))
+    return fs
+  }
+  const holds = { '/media/movies/d1': 'dvd', '/media/movies/d149': 'bluray', '/media/movies/d120': 'dvd' }
+  const asked = (w) => w.discCalls.flat().map((f) => f.path)
+  const discs = (folders) => ({ discs: Object.fromEntries(folders.filter((f) => holds[f.path]).map((f) => [f.path, holds[f.path]])) })
+
+  test('a listing asks the host for no disc; only the rows in view are asked about, with their times', async () => {
+    const w = await openWindow({ fs: fsOf(), discs })
+    try {
+      await open(w, 'Movies')
+      await w.v.getByRole('option', { name: /^d001, DVD folder/ }).waitFor()
+      assert.equal(await w.v.getByRole('option', { name: /^d001,/ }).locator('.fx-badge').innerText(), 'DVD')
+      const first = asked(w)
+      assert.ok(first.length > 5 && first.length < 60, `${first.length} folders were asked about, of 150`)
+      assert.ok(!first.includes('/media/movies/d149') && !first.includes('/media/movies/d120'), 'folders far out of view were not')
+      assert.deepEqual(w.discCalls[0][0], { path: '/media/movies/d0', modified: 1700000000 }, 'a folder goes with the time its listing gave')
+      assert.ok(w.discCalls.every((c) => c.length <= 100), 'a few at a time')
+    } finally { await done(w) }
+  })
+
+  test('scrolling to the end marks the last folders: there is no 100 folder limit', async () => {
+    const w = await openWindow({ fs: fsOf(), discs })
+    try {
+      await open(w, 'Movies')
+      await w.v.getByRole('option', { name: /^d001, DVD folder/ }).waitFor()
+      await scrollTo(w, 150 * 40)
+      await w.v.getByRole('option', { name: /^d149, Blu-ray folder/ }).waitFor()
+      assert.equal(await w.v.getByRole('option', { name: /^d149,/ }).locator('.fx-badge').innerText(), 'Blu-ray')
+      await scrollTo(w, 120 * 40 - 200)
+      await w.v.getByRole('option', { name: /^d120, DVD folder/ }).waitFor()
+    } finally { await done(w) }
+  })
+
+  test('a folder is asked about once while the window is open: scrolling back and revisiting ask nothing again', async () => {
+    const w = await openWindow({ fs: fsOf(), discs })
+    try {
+      await open(w, 'Movies')
+      await w.v.getByRole('option', { name: /^d001, DVD folder/ }).waitFor()
+      await scrollTo(w, 150 * 40)
+      await w.v.getByRole('option', { name: /^d149, Blu-ray folder/ }).waitFor()
+      await scrollTo(w, 0)
+      await w.v.getByRole('option', { name: /^d001, DVD folder/ }).waitFor()
+      await open(w, 'Home'); await w.v.getByRole('option', { name: /^docs/ }).waitFor()
+      await open(w, 'Movies')
+      await w.v.getByRole('option', { name: /^d001, DVD folder/ }).waitFor()
+      await w.page.evaluate(() => new Promise((r) => setTimeout(r, 400))) // longer than the window waits to ask
+      const all = asked(w)
+      assert.equal(new Set(all.filter((p) => p.startsWith('/media/movies/d'))).size, all.filter((p) => p.startsWith('/media/movies/d')).length, 'no folder was asked about twice')
+    } finally { await done(w) }
+  })
+
+  test('a folder named for a disc, and one the module already marked, are not asked about', async () => {
+    const fs = baseFs()
+    fs['/media/movies'] = listing('/media/movies', [e.dir('VIDEO_TS', '/media/movies/VIDEO_TS', { disc: 'dvd' }), e.dir('plain', '/media/movies/plain'), e.file('a.mkv', '/media/movies/a.mkv', 'video', 1)])
+    const w = await openWindow({ fs, discs })
+    try {
+      await open(w, 'Movies')
+      await waitUntil(() => w.discCalls.length === 1)
+      assert.deepEqual(asked(w), ['/media/movies/plain'], 'files and folders already marked are left out')
+      assert.equal(await w.v.getByRole('option', { name: /^VIDEO_TS, DVD folder/ }).count(), 1)
+    } finally { await done(w) }
+  })
+
+  test('a folder whose answer fails has no badge, the window goes on, and nothing is asked again in a loop', async () => {
+    let n = 0
+    const w = await openWindow({ fs: fsOf(), discs: () => { n++; throw new Refused('the host is busy') } })
+    try {
+      await open(w, 'Movies')
+      await waitUntil(() => n >= 1)
+      await w.page.evaluate(() => new Promise((r) => setTimeout(r, 500)))
+      assert.equal(n, 1, 'one question, not a retry in a loop')
+      assert.equal(await list(w).locator('.fx-badge').count(), 0)
+      assert.equal(await w.v.getByRole('alert').count(), 0, 'a badge is a hint: no error is shown')
+      assert.ok((await list(w).getByRole('option').count()) > 5)
+    } finally { await done(w) }
+  })
+})
+
+// ---------------------------------------------------------------- IFB-042: recently chosen, kept by the server
+
+describe('IFB-042 recently chosen is the person\'s, kept by the server', () => {
+  test('nothing is kept in the browser: the folders come from the person\'s settings, which another device shares', async () => {
+    const w1 = await openWindow()
+    let w2
+    try {
+      await open(w1, 'Movies')
+      await w1.v.getByRole('button', { name: 'Use this folder' }).click()
+      await waitUntil(() => w1.closes.length === 1)
+      assert.equal(await w1.page.evaluate(() => localStorage.length + sessionStorage.length), 0, 'nothing in the browser\'s storage')
+      // Another browser, with none of the first one's storage, and the same person's settings.
+      w2 = await openWindow({ settings: w1.settings })
+      const recent = w2.v.locator('.fx-group', { has: w2.v.locator('.fx-group-title', { hasText: 'Recently chosen' }) })
+      await recent.waitFor()
+      assert.deepEqual(await recent.locator('.fx-place-txt').allInnerTexts(), ['movies'])
+    } finally { await done(w1); if (w2) await done(w2) }
+  })
+
+  test('newest first, each once, at most 8; ticking several keeps them in the order they were ticked', async () => {
+    const fs = baseFs()
+    const names = Array.from({ length: 10 }, (_, i) => `k${i}`)
+    fs['/media/movies'] = listing('/media/movies', names.map((n) => e.dir(n, `/media/movies/${n}`)))
+    const w = await openWindow({ fs, settings: { recent: ['/old/a', '/old/b'] } })
+    try {
+      await open(w, 'Movies')
+      for (const n of names) await w.v.getByRole('option', { name: new RegExp(`^${n},`) }).click()
+      await w.v.getByRole('button', { name: 'Use 10 ticked folders' }).click()
+      await waitUntil(() => w.closes.length === 1)
+      assert.equal(w.closes[0].folders.length, 10, 'all ten are given')
+      assert.deepEqual(w.settings.recent, names.slice(0, 8).map((n) => `/media/movies/${n}`), 'eight are kept, the ones ticked first first')
+      assert.equal(w.saved.length, 1, 'one save')
+    } finally { await done(w) }
+  })
+
+  test('a folder chosen again moves to the top and is not listed twice', async () => {
+    const w = await openWindow({ settings: { recent: ['/media/zeta', '/media/movies', '/home/me'] } })
+    try {
+      await open(w, 'Movies')
+      await w.v.getByRole('button', { name: 'Use this folder' }).click()
+      await waitUntil(() => w.closes.length === 1)
+      assert.deepEqual(w.settings.recent, ['/media/movies', '/media/zeta', '/home/me'])
+    } finally { await done(w) }
+  })
+
+  test('settings that cannot be read or kept do not stop the window or lose the choice', async () => {
+    const w = await openWindow({ settings: { __fail: true } })
+    try {
+      await open(w, 'Movies')
+      assert.equal(await w.v.locator('.fx-group-title', { hasText: 'Recently chosen' }).count(), 0, 'no group where none could be read')
+      await w.v.getByRole('button', { name: 'Use this folder' }).click()
+      await waitUntil(() => w.closes.length === 1)
+      assert.deepEqual(w.closes, [{ folders: ['/media/movies'] }], 'the folder is given all the same')
+    } finally { await done(w) }
+  })
+
+  test('what the server keeps that is not a folder list is not drawn', async () => {
+    const w = await openWindow({ settings: { recent: ['/media/movies', 7, null, '', '/media/movies'] } })
+    try {
+      const recent = w.v.locator('.fx-group', { has: w.v.locator('.fx-group-title', { hasText: 'Recently chosen' }) })
+      await recent.waitFor()
+      assert.deepEqual(await recent.locator('.fx-place-txt').allInnerTexts(), ['movies'])
     } finally { await done(w) }
   })
 })

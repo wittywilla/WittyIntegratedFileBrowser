@@ -37,6 +37,7 @@
     }
   },
   "routes": "api.json",
+  "settings": "settings.json",
   "ui": {
     "documents": [
       "screens.json"

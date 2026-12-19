@@ -319,7 +319,7 @@ async fn disc_folders_are_found_for_the_rows_in_view_and_remembered() {
     assert_eq!((found[0], found[1], found[149]), (Some("dvd"), None, Some("bluray")), "all 150 are looked at, none skipped");
     assert_eq!(found.iter().flatten().count(), 2);
     assert_eq!(fs.existed.lock().unwrap().len(), 300, "two questions for each folder");
-    assert_eq!(cache.len(), 150);
+    assert_eq!(cache.kept(), 150);
 
     let again = discs::find(&fs, &cache, &all).await;
     assert_eq!(again, found, "the same answers");
@@ -338,7 +338,7 @@ async fn disc_folders_are_found_for_the_rows_in_view_and_remembered() {
     discs::find(&fs, &cache, &unknown).await;
     discs::find(&fs, &cache, &unknown).await;
     assert_eq!(fs.existed.lock().unwrap().len(), 306);
-    assert_eq!(cache.len(), 151, "the folder with no time was not kept (the changed one was kept again, under its new time)");
+    assert_eq!(cache.kept(), 151, "the folder with no time was not kept (the changed one was kept again, under its new time)");
 
     // The shared memory is the module's, and entries are marked in place.
     let mut entries: Vec<_> = (0..3)

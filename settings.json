@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "recent": {
+      "type": "array",
+      "title": "Recently chosen folders",
+      "description": "The folders you chose last in the folder window, newest first. The window keeps them for you; they are not for the server.",
+      "items": {
+        "type": "string",
+        "maxLength": 4096
+      },
+      "maxItems": 8,
+      "default": [],
+      "x-witty-scope": "person"
+    }
+  },
+  "additionalProperties": false
+}

@@ -1,0 +1,21 @@
+[package]
+name = "wittyintegratedfilebrowser"
+description = "WittyIntegratedFileBrowser, a module for WittyMediaServer: choosing the server's folders from any device. It only reads."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt", "sync"] }
+witty = { git = "https://github.com/wittywilla/WittyModule", rev = "1a48f7a96185fcec5dd194e1b4852981763abf12" }
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

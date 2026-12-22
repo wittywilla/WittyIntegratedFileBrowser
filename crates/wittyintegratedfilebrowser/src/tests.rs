@@ -204,6 +204,31 @@ fn places_are_drives_then_usual_folders() {
     assert_eq!((p[0].free, p[0].total, p[2].free, p[2].total), (Some(100), Some(400), None, None), "unknown space is left out");
 }
 
+/// Folders under the mount folders are places too, where the computer has a `/`.
+#[cfg(unix)]
+#[tokio::test]
+async fn folders_under_the_mount_folders_are_drives() {
+    let t = tempfile::tempdir().unwrap();
+    for (p, dir) in [("mnt/nas", true), ("mnt/readme.txt", false), ("run/me/stick", true)] {
+        make(t.path(), p, dir);
+    }
+    let at = root(&t);
+    let (mnt, run, gone) = (format!("{at}/mnt"), format!("{at}/run"), format!("{at}/gone"));
+    let mounts = [(mnt.as_str(), 1), (run.as_str(), 2), (gone.as_str(), 1)];
+    let mut fs = Fs {
+        places: HostPlaces {
+            drives: vec![Drive { path: "/".into(), label: "".into(), free: 1, total: 2 }],
+            folders: vec![HostPlace { kind: "home".into(), name: "Home".into(), path: "/home/me".into() }],
+        },
+        ..Default::default()
+    };
+    let got = listing::all_places(&fs, &mounts).await.unwrap().places;
+    let got: Vec<_> = got.iter().map(|p| (p.name.as_str(), p.group.as_str())).collect();
+    assert_eq!(got, [("/", "drives"), ("nas", "drives"), ("stick", "drives"), ("Home", "folders")]);
+    fs.places.drives[0].path = "C:\\".into();
+    assert_eq!(listing::all_places(&fs, &mounts).await.unwrap().places.len(), 2, "no `/`, no mount folders");
+}
+
 /// Go `TestListKeepsFoldersPastTheLimit`: folders are kept and files fill what's left.
 #[tokio::test]
 async fn list_keeps_folders_past_the_limit() {

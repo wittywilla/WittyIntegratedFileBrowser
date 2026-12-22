@@ -62,7 +62,7 @@ pub fn page(req: &SourceRequest, all: Vec<Row>) -> SourceAnswer {
     let total = all.len();
     let (start, end) = window(req, total);
     let items: Vec<Row> = all.into_iter().skip(start).take(end - start).collect();
-    SourceAnswer { next: (end < total).then(|| end.to_string()), items, total: Some(total as i64) }
+    SourceAnswer { next: (end < total).then(|| end.to_string()), items, total: Some(total as i64), ..SourceAnswer::default() }
 }
 
 /// Where a page of `total` rows starts and ends.
@@ -196,7 +196,7 @@ pub async fn answer<B: Browse>(b: &B, admin: bool, source: &str, req: &SourceReq
         return Err(Problem::new(404, "IFB404", "No such source", format!("this module has no source {source:?}")));
     }
     if !admin {
-        return Ok(SourceAnswer { items: vec![], next: None, total: Some(0) });
+        return Ok(SourceAnswer { items: vec![], next: None, total: Some(0), ..SourceAnswer::default() });
     }
     let path = req.params.get("path").and_then(Value::as_str).unwrap_or_default().trim().to_owned();
     if source == SOURCE_PLACES || path.is_empty() || path.starts_with('$') {

@@ -834,7 +834,7 @@ async fn a_folder_the_host_cannot_read_gets_a_note_in_a_container() {
     assert_eq!(rows.items[2]["title"], "This folder may only look empty", "here, up, and what to do");
 }
 
-/// Go `TestExplainInDocker`, which needs a container: its check in `docs/TESTING.md` runs `witty-host`'s tests
+/// Go `TestExplainInDocker`, which needs a container: its check, run by hand in a container, runs `witty-host`'s tests
 /// and then the module as `witty dev` serves it; here the wire shape the window reads is checked.
 #[test]
 fn the_note_has_the_shape_the_window_reads() {
@@ -895,7 +895,7 @@ fn screens() -> Value {
 
 /// Go `TestSDUIFile` and `TestServerReadsIt`, as far as there is a validator here: the file says the page, the
 /// menu entry, the preset and the two sources, and what it names is what the module answers. (That the file
-/// matches the screens schema is `witty screens check`'s, which docs/RUST-PORT.md says how it was run.)
+/// matches the screens schema is `witty screens check`'s.)
 #[test]
 fn screens_file_names_what_the_module_answers() {
     let s = screens();

@@ -200,7 +200,7 @@ pub async fn answer<B: Browse>(b: &B, admin: bool, source: &str, req: &SourceReq
     }
     let path = req.params.get("path").and_then(Value::as_str).unwrap_or_default().trim().to_owned();
     if source == SOURCE_PLACES || path.is_empty() || path.starts_with('$') {
-        let mut rows = place_rows(&listing::places(&b.places().await?).places);
+        let mut rows = place_rows(&listing::all_places(b, &listing::MOUNTS).await?.places);
         // The folder source yields views: a server keeps only items of the kinds a source says it yields,
         // so its places are views too.
         if source == SOURCE_FOLDER {

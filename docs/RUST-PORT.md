@@ -120,4 +120,4 @@ The Go repo had no web tests. The folder window (IFB-019 to 032) is the same Rea
 - **Network folders.** The old window hint said they work if the server can reach them; the host refuses them (Go already did, in the Server folders page). The hint now says to mount them.
 - **The folder window as an SDUI 9 screen** is not possible with the catalogue at `sdk/witty-0.10` 32e077c: it has no `path` control with a server picker screen, no ticking list, no `SearchBox.target`, no check or sort controls, no history. Design step 3 has the picker.
 - **No container run.** The Docker check in `docs/TESTING.md` was not run.
-- **Cargo.lock** was made with a local patch to the SDK checkout; it must be regenerated once the SDK commit is on `sdk/witty-0.10`.
+- **SDK pin** is `sdk/witty-0.10` 0e5b989 (`Cargo.lock` and `web/witty.js` are from it). Its `witty check --strict` accepts the array person setting `recent`.

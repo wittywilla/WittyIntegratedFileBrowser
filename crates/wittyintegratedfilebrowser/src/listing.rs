@@ -111,7 +111,7 @@ pub fn places(from: &witty::host::Places) -> Places {
             path: d.path.clone(),
             group: "drives".into(),
             label,
-            free: Some(u64::try_from(d.free).unwrap_or(0)).filter(|_| d.total > 0),
+            free: (d.total > 0).then(|| u64::try_from(d.free).unwrap_or(0)),
             total: Some(u64::try_from(d.total).unwrap_or(0)).filter(|t| *t > 0),
         }
     });

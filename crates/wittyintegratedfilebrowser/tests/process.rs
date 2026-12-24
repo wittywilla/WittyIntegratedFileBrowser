@@ -66,7 +66,7 @@ fn the_program_answers_the_host_and_stops_when_it_goes() {
     let mut stdin = running.0.stdin.take().unwrap();
     writeln!(stdin, r#"{{"token":"t","expires":"2099-01-01T00:00:00Z","secret":"s"}}"#).unwrap();
 
-    let places = "POST /v1/ui/sources/wittyintegratedfilebrowser.places";
+    let places = "POST /v1/ui/sources/places";
     assert_eq!(ask(&socket, places, "wrong", "{}").0, 401, "only the host may call");
     // Nobody is asking, so nobody is an administrator: answered, with nothing of the server's.
     let (status, got) = ask(&socket, places, "s", "{}");

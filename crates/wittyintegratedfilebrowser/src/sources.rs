@@ -23,10 +23,10 @@ use witty::{
 };
 
 /// The server's drives and usual folders, each opening its folder.
-pub const SOURCE_PLACES: &str = "wittyintegratedfilebrowser.places";
+pub const SOURCE_PLACES: &str = "places";
 
 /// One folder's folders and files (`path`: the folder; empty: the places).
-pub const SOURCE_FOLDER: &str = "wittyintegratedfilebrowser.folder";
+pub const SOURCE_FOLDER: &str = "folder";
 
 /// The page of the server's folders: its drives and usual folders, and, opened with `?name=<a folder's
 /// path>`, what that folder holds.

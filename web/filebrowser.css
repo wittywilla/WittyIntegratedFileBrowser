@@ -4,8 +4,6 @@
    from the look's tokens, which the view bridge sets on :root (VIEWS.md, "The look"), with the browser's
    own colours for the moment before it answers. The .btn, .input and .select fallbacks below have no
    specificity, so any host style wins. */
-:root { color-scheme: dark; }
-:root[data-mode='light'] { color-scheme: light; }
 html, body { margin: 0; background: transparent; }
 .fx, .fx-backdrop {
   --fx-fg: var(--text, CanvasText); --fx-fg2: var(--text-muted, CanvasText); --fx-fg3: var(--text-muted, CanvasText);

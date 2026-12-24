@@ -656,10 +656,10 @@ async fn items_are_what_each_source_yields() {
         for it in &a.items {
             let kind = it["kind"].as_str().unwrap().to_owned();
             assert!(
-                yields[source].contains(&kind),
+                yields[&named(source)].contains(&kind),
                 "{source} {path:?}: {:?} is a {kind:?}, and the source yields {:?}",
                 it["title"],
-                yields[source]
+                yields[&named(source)]
             );
         }
     }
@@ -914,6 +914,11 @@ fn paths_are_tidied_and_parted() {
 
 // ---- sdui_test.go and ui_test.go: screens.json
 
+/// A source as the pages name it: the module's name, then the short name it answers to.
+fn named(source: &str) -> String {
+    format!("wittyintegratedfilebrowser.{source}")
+}
+
 fn screens() -> Value {
     serde_json::from_str(include_str!("../../../screens.json")).unwrap()
 }
@@ -938,16 +943,16 @@ fn screens_file_names_what_the_module_answers() {
         assert_eq!(nav[0]["placement"][form], "more", "under More on {form}");
     }
     let types: Vec<_> = s["sources"].as_array().unwrap().iter().map(|x| x["type"].as_str().unwrap()).collect();
-    assert_eq!(types, [SOURCE_PLACES, SOURCE_FOLDER]);
+    assert_eq!(types, [named(SOURCE_PLACES), named(SOURCE_FOLDER)]);
     let sections = pages[0]["sections"].as_array().unwrap();
     let ids: Vec<_> = sections.iter().map(|x| x["id"].as_str().unwrap()).collect();
     assert_eq!(ids, ["folder", "admins", "readonly"]);
-    assert_eq!(sections[0]["source"], json!({"type": SOURCE_FOLDER, "path": "$name"}));
+    assert_eq!(sections[0]["source"], json!({"type": named(SOURCE_FOLDER), "path": "$name"}));
     assert_eq!((sections[0]["when"]["admin"].as_bool(), sections[1]["when"]["admin"].as_bool()), (Some(true), Some(false)));
     let preset = &s["presets"][0];
     assert_eq!(
         (preset["id"].as_str(), preset["label"].as_str(), preset["section"]["source"]["type"].as_str()),
-        (Some("wittyintegratedfilebrowser-places"), Some("Server drives and space"), Some(SOURCE_PLACES))
+        (Some("wittyintegratedfilebrowser-places"), Some("Server drives and space"), Some(named(SOURCE_PLACES).as_str()))
     );
     assert_eq!(
         (preset["section"]["props"]["cardStyle"].as_str(), preset["section"]["props"]["seeAll"].as_str()),

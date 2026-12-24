@@ -72,7 +72,7 @@ fn the_program_answers_the_host_and_stops_when_it_goes() {
     let (status, got) = ask(&socket, places, "s", "{}");
     assert_eq!(status, 200, "{got}");
     assert!(!got.contains("route"), "{got}");
-    assert_eq!(ask(&socket, "POST /v1/ui/sources/nothing", "s", "{}").0, 404, "an unknown source");
+    assert_eq!(ask(&socket, "POST /v1/ui/sources/nothing", "s", "{}").0, 501, "an unknown source: nothing answers it");
     let (status, got) = ask(&socket, "GET /http/folder", "s", "");
     assert_eq!(status, 400, "a folder needs its path: {got}");
 

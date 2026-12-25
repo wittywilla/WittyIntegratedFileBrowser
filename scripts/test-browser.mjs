@@ -295,7 +295,7 @@ describe('IFB-020 the places list', () => {
       assert.equal(await drive.locator('.fx-usage i').evaluate((i) => i.style.width), '75%')
       const tile = w.v.locator('.fx-tile')
       assert.match(await tile.innerText(), /System \(Root\)[\s\S]*250 GB free of 1000 GB/)
-      assert.match(await w.v.locator('.fx-start').innerText(), /mount it on the server first/)
+      assert.match(await w.v.locator('.fx-start').innerText(), /has to be connected to the server first/)
     } finally { await done(w) }
   })
 
@@ -1144,7 +1144,7 @@ describe('IFB-040 a big folder draws only the rows in view', () => {
       assert.equal(await options.first().getAttribute('aria-setsize'), '5000')
       assert.equal(await options.first().getAttribute('aria-posinset'), '1')
       assert.equal(await summary(w).innerText(), '5000 folders', 'the summary counts them all')
-      assert.equal(await list(w).evaluate((l) => l.querySelector('.fx-rows').getBoundingClientRect().height), 5000 * 40, 'the list is as tall as all of them, so it scrolls as if all were there')
+      assert.equal(await list(w).evaluate((l) => l.querySelector('.fx-rows').getBoundingClientRect().height), 5000 * 44, 'the list is as tall as all of them, so it scrolls as if all were there')
     } finally { await done(w) }
   })
 
@@ -1153,13 +1153,13 @@ describe('IFB-040 a big folder draws only the rows in view', () => {
     try {
       await open(w, 'Movies')
       await list(w).getByRole('option').first().waitFor()
-      await scrollTo(w, 2500 * 40)
+      await scrollTo(w, 2500 * 44)
       await w.v.getByRole('option', { name: /^folder 02510,/ }).waitFor()
       const names = await drawnNames(w)
       // The row with focus (the first) is always drawn, since the list names it as the active one; the rest left behind are gone.
       assert.ok(names.length < 80 && names.every((n) => n === 'folder 00000' || n >= 'folder 02400'), 'the rows left behind are gone')
       assert.equal(await w.v.getByRole('option', { name: /^folder 02510,/ }).getAttribute('aria-posinset'), '2511')
-      await scrollTo(w, 5000 * 40)
+      await scrollTo(w, 5000 * 44)
       await w.v.getByRole('option', { name: /^folder 04999,/ }).waitFor()
       await scrollTo(w, 0)
       await w.v.getByRole('option', { name: /^folder 00000,/ }).waitFor()
@@ -1199,7 +1199,7 @@ describe('IFB-040 a big folder draws only the rows in view', () => {
     try {
       await open(w, 'Movies')
       await w.v.getByRole('option', { name: /^folder 00002,/ }).click()
-      await scrollTo(w, 2000 * 40)
+      await scrollTo(w, 2000 * 44)
       await w.v.getByRole('option', { name: /^folder 02000,/ }).waitFor()
       await w.v.getByRole('option', { name: /^folder 02001,/ }).click() // focus moves here, so the first row is no longer kept drawn
       await waitUntil(async () => (await w.v.getByRole('option', { name: /^folder 00002,/ }).count()) === 0, 'the ticked row to leave the page')
@@ -1217,7 +1217,7 @@ describe('IFB-040 a big folder draws only the rows in view', () => {
     try {
       await open(w, 'Movies')
       await list(w).getByRole('option').first().waitFor()
-      await scrollTo(w, 1500 * 40)
+      await scrollTo(w, 1500 * 44)
       await w.v.getByRole('option', { name: /^folder 01500,/ }).waitFor()
       await w.v.getByRole('textbox', { name: 'Filter this folder' }).fill('folder 0000')
       await waitUntil(async () => (await rowNames(w)).length === 10)
@@ -1259,10 +1259,10 @@ describe('IFB-041 disc folders are looked for in the rows in view, once', () => 
     try {
       await open(w, 'Movies')
       await w.v.getByRole('option', { name: /^d001, DVD folder/ }).waitFor()
-      await scrollTo(w, 150 * 40)
+      await scrollTo(w, 150 * 44)
       await w.v.getByRole('option', { name: /^d149, Blu-ray folder/ }).waitFor()
       assert.equal(await w.v.getByRole('option', { name: /^d149,/ }).locator('.fx-badge').innerText(), 'Blu-ray')
-      await scrollTo(w, 120 * 40 - 200)
+      await scrollTo(w, 120 * 44 - 200)
       await w.v.getByRole('option', { name: /^d120, DVD folder/ }).waitFor()
     } finally { await done(w) }
   })
@@ -1272,7 +1272,7 @@ describe('IFB-041 disc folders are looked for in the rows in view, once', () => 
     try {
       await open(w, 'Movies')
       await w.v.getByRole('option', { name: /^d001, DVD folder/ }).waitFor()
-      await scrollTo(w, 150 * 40)
+      await scrollTo(w, 150 * 44)
       await w.v.getByRole('option', { name: /^d149, Blu-ray folder/ }).waitFor()
       await scrollTo(w, 0)
       await w.v.getByRole('option', { name: /^d001, DVD folder/ }).waitFor()

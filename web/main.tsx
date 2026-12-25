@@ -6,6 +6,7 @@
 import { createRoot } from 'react-dom/client'
 import FileBrowser from './FileBrowser'
 import type { Listing } from './FileBrowser'
+import { tvMode } from './tv'
 import { connect } from './witty.js'
 import { open, openDiscs, optionsFrom, recentFrom, rememberRecent } from './pick'
 
@@ -20,6 +21,7 @@ async function main() {
   }
   mode(witty.hello.theme)
   witty.on('theme.changed', mode)
+  tvMode(witty.hello.device)
   const o = optionsFrom(witty.params)
   const ask = (operation: string, query?: Record<string, string | number | boolean>, body?: unknown) => witty.call(operation, { query, body }) as Promise<never>
   const list = open(ask, o.places)

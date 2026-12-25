@@ -78,7 +78,7 @@ html, body { margin: 0; background: transparent; }
 .fx-check input { accent-color: var(--fx-accent); }
 .fx-list { position: relative; overflow-y: auto; padding: 4px 6px 8px; outline: none; min-height: 0; }
 .fx-rows { position: relative; }
-.fx-rows > .fx-row { position: absolute; left: 0; right: 0; height: 40px; min-height: 0; box-sizing: border-box; }
+.fx-rows > .fx-row { position: absolute; left: 0; right: 0; height: 44px; min-height: 0; box-sizing: border-box; }
 .fx-row { display: grid; grid-template-columns: 34px minmax(0, 1fr) 120px 80px; align-items: center; gap: 8px; min-height: 40px; padding: 0 8px; border-radius: 8px; cursor: default; }
 .fx-row-head { position: sticky; top: 0; z-index: 1; min-height: 30px; background: var(--fx-bg2); font-size: 11.5px; font-weight: 700; color: var(--fx-fg3); text-transform: uppercase; letter-spacing: .05em; }
 .fx-row.dir { cursor: pointer; }
@@ -130,3 +130,24 @@ html, body { margin: 0; background: transparent; }
   .fx-foot { flex-wrap: wrap; }
   .fx-hint { flex-basis: 100%; }
 }
+
+/* A finger needs 44 px. */
+@media (pointer: coarse) {
+  .fx .btn, .fx .btn.sm, .fx .input, .fx .select, .fx .select.sm, .fx-search input, .fx-place, .fx-crumb, .fx-path, .fx-check { min-height: 44px; }
+  .fx .btn.square { min-width: 44px; }
+  .fx-crumb { min-width: 44px; justify-content: center; }
+  .fx-check input { width: 22px; height: 22px; }
+  .fx-open { min-height: 44px; min-width: 44px; }
+}
+
+/* A television: everything larger, inside a window as large as the screen, and a focus seen from the sofa. */
+html.tv-mode { zoom: 1.4; }
+html.tv-mode .fx-backdrop { padding: 0; }
+html.tv-mode .fx { width: calc(100vw / 1.4 - 32px); height: calc(100vh / 1.4 - 32px); }
+html.tv-mode .fx .btn, html.tv-mode .fx .btn.sm { height: 40px; min-width: 40px; font-size: 16px; }
+html.tv-mode .fx-group-title, html.tv-mode .fx-row-head, html.tv-mode .fx-place-txt .muted, html.tv-mode .fx-kind, html.tv-mode .fx-badge,
+html.tv-mode .fx-tile .muted, html.tv-mode .fx-date, html.tv-mode .fx-size, html.tv-mode .fx-title .muted { font-size: 14px; }
+html.tv-mode .fx-name, html.tv-mode .fx-place-txt, html.tv-mode .fx-crumb, html.tv-mode .fx-summary, html.tv-mode .fx-check, html.tv-mode .fx-hint, html.tv-mode .fx-start p { font-size: 16px; }
+html.tv-mode .fx :focus { outline: 4px solid var(--fx-focus); outline-offset: 1px; }
+html.tv-mode .fx .fx-list:focus { outline: none; }
+html.tv-mode .fx-list:focus .fx-row.focus { box-shadow: inset 0 0 0 4px var(--fx-focus); }

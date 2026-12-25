@@ -65,8 +65,11 @@ function DockerNote({ note }: { note: Note }) {
   )
 }
 
+/** On a television, driven by a remote (tv.ts sets the class). */
+const tv = () => document.documentElement.classList.contains('tv-mode')
+
 // Every row is this tall, so the list can draw only the rows in view and still scroll as if all were there.
-export const ROW_H = 40
+export const ROW_H = 44
 // Rows drawn above and below what is in view, so a fast scroll doesn't show a gap.
 const OVERSCAN = 8
 // What the heading and the list's top padding take above the first row.
@@ -211,6 +214,11 @@ export default function FileBrowser({ list: listFolder, discs, recent = [], onPi
     if (editing || t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA') return
     const inList = t === list.current
     const n = rows.length
+    // A remote has no Space and no Tab: Right ticks a folder, and past the list's ends the arrows leave it (tv.ts).
+    if (tv() && inList) {
+      if (e.key === 'ArrowRight') { e.preventDefault(); if (rows[focus]?.dir) toggle(rows[focus].path); return }
+      if (n === 0 || (e.key === 'ArrowUp' && focus === 0) || (e.key === 'ArrowDown' && focus === n - 1)) return
+    }
     if (inList && e.key === 'ArrowDown') { e.preventDefault(); setFocus((i) => Math.max(0, Math.min(n - 1, i + 1))) }
     else if (inList && e.key === 'ArrowUp') { e.preventDefault(); setFocus((i) => Math.max(0, i - 1)) }
     else if (inList && e.key === 'PageDown') { e.preventDefault(); setFocus((i) => Math.max(0, Math.min(n - 1, i + page()))) }
@@ -224,6 +232,10 @@ export default function FileBrowser({ list: listFolder, discs, recent = [], onPi
     else if (e.key === '/' || (e.ctrlKey && e.key === 'f')) { e.preventDefault(); search.current?.focus() }
     else if (e.ctrlKey && e.key === 'l') { e.preventDefault(); setTyped(data?.path || ''); setEditing(true) }
   }
+  // A remote starts on the first drive or folder, and in the list of each folder it opens.
+  useEffect(() => {
+    if (tv() && data) (cur ? list.current : dialog.current?.querySelector<HTMLElement>('.fx-tile, .fx-place'))?.focus({ preventScroll: true })
+  }, [data]) // eslint-disable-line react-hooks/exhaustive-deps
   // The rows that fit, for PageUp and PageDown.
   const page = () => Math.max(1, Math.floor(view.height / ROW_H) - 1)
   // Keeps the focused row in view as the arrows move it: the row may not be drawn, so it is placed by its number.
@@ -353,7 +365,7 @@ export default function FileBrowser({ list: listFolder, discs, recent = [], onPi
             <div className="fx-notes" aria-live="polite">{note && <DockerNote note={note} />}</div>
             {!cur ? (
               <div className="fx-start">
-                <p className="muted">Pick a drive or folder on the left, or click the path bar and type one. A folder on another machine can't be opened here: mount it on the server first (for example at <code>/mnt/nas</code>), then pick it.</p>
+                <p className="muted">Pick a drive or folder{tv() ? '' : ', or type its path in the bar above'}. A folder on another computer has to be connected to the server first (for example at <code>/mnt/nas</code>).</p>
                 <div className="fx-tiles">
                   {places.filter((p) => p.group === 'drives').map((p) => (
                     <button type="button" key={p.path} className="fx-tile" onClick={() => go(p.path)}>
@@ -382,7 +394,7 @@ export default function FileBrowser({ list: listFolder, discs, recent = [], onPi
                             : (KIND_ICON[e.kind || ''] || <IconFile />)}
                         </span>
                         <span className="fx-name">
-                          {e.dir ? <button type="button" className="fx-open" onClick={(ev) => { ev.stopPropagation(); open(e) }} title="Open this folder">{e.name}</button> : <span>{e.name}</span>}
+                          {e.dir ? <button type="button" className="fx-open" tabIndex={tv() ? -1 : undefined} onClick={(ev) => { ev.stopPropagation(); open(e) }} title="Open this folder">{e.name}</button> : <span>{e.name}</span>}
                           {e.disc && <span className="fx-badge">{e.disc === 'dvd' ? 'DVD' : 'Blu-ray'}</span>}
                           {!e.dir && e.kind && e.kind !== 'other' && <span className="fx-kind">{KIND_NAME[e.kind]}</span>}
                         </span>
@@ -401,7 +413,7 @@ export default function FileBrowser({ list: listFolder, discs, recent = [], onPi
         <footer className="fx-foot">
           <span className="muted fx-hint">{picked.length
             ? `${picked.length} folder${picked.length === 1 ? '' : 's'} ticked`
-            : cur ? 'Click a folder to tick it, or open it to look inside.' : ''}</span>
+            : !cur ? '' : tv() ? 'OK opens a folder. Right ticks it.' : 'Click a folder to tick it, or open it to look inside.'}</span>
           <button type="button" className="btn ghost" onClick={onClose}>Cancel</button>
           {picked.length > 0
             ? <button type="button" className="btn primary" onClick={() => finish(picked)}>{picked.length === 1 ? 'Use ticked folder' : `Use ${picked.length} ticked folders`}</button>

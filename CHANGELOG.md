@@ -5,6 +5,7 @@ What changed in WittyIntegratedFileBrowser, newest first. What changed before it
 
 ## Unreleased
 
+- **The folder window works with a remote on a TV**, larger and with a clear focus: OK opens a folder, Right ticks it. On a phone, everything in it is large enough for a finger.
 - **The folder window follows the look**: its colors, corners and font are the look's, where it was always dark.
 - **Escape and Back leave the folder window.** In the path box, Escape only stops typing.
 - Built with WittyModule 0e5b989; the folder window uses that SDK's view bridge.

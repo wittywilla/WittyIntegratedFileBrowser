@@ -71,7 +71,7 @@ test('every route the window calls is one api.json documents, for administrators
 
 test('web/witty.js is the SDK bridge, which carries params and close', () => {
   const bridge = read('web/witty.js')
-  assert.ok(/params:\s*hello\.params/.test(bridge) && /ask\('close'/.test(bridge), 'a bridge with witty.params and witty.close(result)')
+  assert.ok(/get params\(\)/.test(bridge) && /ask\('close'/.test(bridge), 'a bridge with witty.params and witty.close(result)')
 })
 
 test('what a person chose before is a setting each person has, kept by the server', () => {

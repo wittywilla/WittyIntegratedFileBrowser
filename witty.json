@@ -11,6 +11,7 @@
   "server": ">=0.10.0-alpha",
   "summary": "Choosing a server's folders from any device. Read-only.",
   "description": "docs/description.md",
+  "icon": "icon.svg",
   "categories": [
     "system"
   ],

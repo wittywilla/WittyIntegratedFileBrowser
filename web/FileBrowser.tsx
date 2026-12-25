@@ -297,7 +297,7 @@ export default function FileBrowser({ list: listFolder, discs, recent = [], onPi
           {editing ? (
             <form className="fx-path editing" onSubmit={(e) => { e.preventDefault(); go(typed.trim()) }}>
               <input className="input" autoFocus onFocus={(e) => e.target.select()} value={typed} onChange={(e) => setTyped(e.target.value)} onBlur={() => setEditing(false)}
-                onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); setEditing(false) } }}
+                onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setEditing(false) } }}
                 placeholder="Type a folder, e.g. D:\Movies or /mnt/media" aria-label="Folder path" spellCheck={false} />
             </form>
           ) : (
@@ -341,7 +341,7 @@ export default function FileBrowser({ list: listFolder, discs, recent = [], onPi
           <div className="fx-main">
             {cur && (
               <div className="fx-tools">
-                <span className="muted fx-summary" aria-live="polite">{busy ? 'Loading…' : err ? '' : summary.length ? summary.join(' · ') : 'Empty folder'}{data?.truncated ? ` · showing the first ${(data.entries ?? []).length.toLocaleString()}` : ''}</span>
+                <span className="muted fx-summary" aria-live="polite">{busy ? 'Loading…' : err ? '' : summary.length ? summary.join(' · ') : data?.entries?.length ? '' : 'Empty folder'}{data?.truncated ? ` · showing the first ${(data.entries ?? []).length.toLocaleString()}` : ''}</span>
                 <label className="fx-check"><input type="checkbox" checked={showFiles} onChange={(e) => setShowFiles(e.target.checked)} /> Files</label>
                 <label className="fx-check"><input type="checkbox" checked={showHidden} onChange={(e) => setShowHidden(e.target.checked)} /> Hidden</label>
                 <select className="select sm" value={sort} onChange={(e) => setSort(e.target.value as typeof sort)} aria-label="Sort by">

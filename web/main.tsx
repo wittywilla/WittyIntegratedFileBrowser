@@ -13,6 +13,13 @@ const root = createRoot(document.getElementById('root') as HTMLElement)
 
 async function main() {
   const witty = await connect()
+  // The look's mode, for `color-scheme`; the bridge sets its tokens itself.
+  const mode = (theme: unknown) => {
+    const m = (theme as { mode?: string } | null)?.mode
+    if (m === 'light' || m === 'dark') document.documentElement.dataset.mode = m
+  }
+  mode(witty.hello.theme)
+  witty.on('theme.changed', mode)
   const o = optionsFrom(witty.params)
   const ask = (operation: string, query?: Record<string, string | number | boolean>, body?: unknown) => witty.call(operation, { query, body }) as Promise<never>
   const list = open(ask, o.places)

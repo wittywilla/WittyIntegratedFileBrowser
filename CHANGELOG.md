@@ -5,7 +5,7 @@ What changed in WittyIntegratedFileBrowser, newest first. What changed before it
 
 ## Unreleased
 
-- **The folder window follows the look**: its colours, corners and font are the look's, where it was always dark.
+- **The folder window follows the look**: its colors, corners and font are the look's, where it was always dark.
 - **Escape and Back leave the folder window.** In the path box, Escape only stops typing.
 - Built with WittyModule 0e5b989; the folder window uses that SDK's view bridge.
 - **Disc folders are found in any folder.** The window asks for the folders in view, after the list stops moving, and the module remembers each answer by the folder and the time it changed. The old limit of 100 folders in a listing is gone. New admin route `browseDiscs`.

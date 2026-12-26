@@ -993,7 +993,7 @@ fn manifest_matches_the_program() {
     assert_eq!(caps, ["files.browse"]);
     assert_eq!(
         m["permissions"][0]["why"],
-        "Lists the server's folders so an administrator can pick library folders. It never opens files."
+        "To let an administrator pick library folders from the server's own folders. It never opens files."
     );
     assert_eq!(m["ui"]["documents"], json!(["screens.json"]));
     let v = &m["views"]["pick"];

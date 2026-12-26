@@ -9,7 +9,7 @@
   "status": "stable",
   "api": "7",
   "server": ">=0.10.0-alpha",
-  "summary": "Choosing a server's folders from any device. Read-only.",
+  "summary": "Click through the server's folders from any device instead of typing paths. Read-only.",
   "description": "docs/description.md",
   "icon": "icon.svg",
   "categories": [

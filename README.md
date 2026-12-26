@@ -1,6 +1,6 @@
 # WittyIntegratedFileBrowser
 
-A module for WittyMediaServer that lets people choose the server's folders from any device. It has a folder window, and a Server folders page for administrators. It only reads: nothing is created, renamed or deleted.
+A module for WittyMediaServer that lets people choose the server's folders from any device. With it, the server lets you click through its folders wherever it asks for one, and shows a file manager. It also has a Server folders page for TVs. It only reads: nothing is created, renamed or deleted.
 
 The Rust version, for WittyMediaServer 0.10, is in the making and is untested.
 

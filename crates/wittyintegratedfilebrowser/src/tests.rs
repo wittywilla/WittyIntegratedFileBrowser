@@ -933,15 +933,13 @@ fn screens_file_names_what_the_module_answers() {
     let pages = s["pages"].as_array().unwrap();
     assert_eq!((pages.len(), pages[0]["id"].as_str(), pages[0]["title"].as_str()), (1, Some(sources::PAGE), Some("Server folders")));
     assert_eq!(pages[0]["kind"], "custom");
-    let nav = s["navigation"].as_array().unwrap();
+    assert!(s.get("navigation").is_none(), "the page is in Settings, not in the main menu");
+    let entry = &file("witty.json")["extends"]["menus"][0];
     assert_eq!(
-        (nav.len(), nav[0]["page"].as_str(), nav[0]["when"]["admin"].as_bool()),
-        (1, Some(sources::PAGE), Some(true)),
-        "a menu entry for administrators"
+        (entry["menu"].as_str(), entry["admin"].as_bool(), entry["run"]["page"].as_str()),
+        (Some("admin"), Some(true), Some(sources::PAGE)),
+        "an entry of Settings for administrators"
     );
-    for form in ["phone", "tablet", "tv", "desktop", "web"] {
-        assert_eq!(nav[0]["placement"][form], "more", "under More on {form}");
-    }
     let types: Vec<_> = s["sources"].as_array().unwrap().iter().map(|x| x["type"].as_str().unwrap()).collect();
     assert_eq!(types, [named(SOURCE_PLACES), named(SOURCE_FOLDER)]);
     let sections = pages[0]["sections"].as_array().unwrap();

@@ -104,24 +104,5 @@
       "cardStyle": "tile",
       "paged": true
     }
-  ],
-  "navigation": [
-    {
-      "id": "wittyintegratedfilebrowser",
-      "label": "Server folders",
-      "icon": "folder",
-      "type": "page",
-      "page": "wittyintegratedfilebrowser",
-      "when": {
-        "admin": true
-      },
-      "placement": {
-        "desktop": "more",
-        "phone": "more",
-        "tablet": "more",
-        "tv": "more",
-        "web": "more"
-      }
-    }
   ]
 }

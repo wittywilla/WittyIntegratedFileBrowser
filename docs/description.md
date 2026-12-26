@@ -1,9 +1,8 @@
-Lets you choose a server's folders from any device. A browser's own folder window only sees the device it runs on, so without this a phone or a TV can't pick folders on the server, and you type the path instead.
+A browser's own folder window only sees the device it runs on. This lets an administrator look through the server's folders from any device, phones and TVs included.
 
-- **Browse folders:** wherever WittyMediaServer asks for a folder, you click through the server's folders. A window lists the server's drives (with the space left) and usual folders, and what is in a folder: its folders and files, each file's kind, DVD and Blu-ray folders marked, sizes and dates. Go back, forward and up, type a path, filter, show hidden items, sort, and tick one folder or several. It works with the keyboard, touch, a mouse and a screen reader.
-- **File manager:** with this module on, the web app has Settings, Files: the server's drives with the space left, and what each folder holds, to look at and not to change.
-- **Server drives and space:** a row you can add to any page, for administrators, on a TV too. Each drive opens to show what its folders hold.
-- **In Docker and other containers:** when a folder can't be opened, or a mount point looks empty, it says which user and group the server runs as and who owns the folder, with a link to fixing it on UGREEN, Synology, QNAP, Unraid, TrueNAS SCALE, Asustor or plain Linux. Outside a container it says nothing of the kind.
-- **It only reads.** Nothing is created, renamed or deleted, and no file is opened. A folder on another machine (`\\nas\share`) is never opened: mount it on the server first.
+- Pick library folders by clicking through the server's drives and folders, with keyboard, touch, mouse or a screen reader.
+- Settings, Files in the web app shows the drives, the space left and what each folder holds.
+- An optional "Server drives and space" row for administrators.
+- In a container, or on a NAS, it explains why a folder can't be opened and links to how to fix it.
 
-Only administrators can browse the server's folders.
+It only reads: nothing is created, renamed or deleted, no file is opened, and nothing leaves your server. Only administrators can use it. Folders on another machine need to be connected to the server first.

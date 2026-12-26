@@ -9,7 +9,7 @@
   "status": "stable",
   "api": "7",
   "server": ">=0.10.0-alpha",
-  "summary": "Click through the server's folders from any device instead of typing paths. Read-only.",
+  "summary": "Pick folders on the server from any device instead of typing their paths",
   "description": "docs/description.md",
   "icon": "icon.svg",
   "categories": [
@@ -18,7 +18,7 @@
   "permissions": [
     {
       "capability": "files.browse",
-      "why": "Lists the server's folders so an administrator can pick library folders. It never opens files."
+      "why": "To let an administrator pick library folders from the server's own folders. It never opens files."
     }
   ],
   "processes": {

@@ -37,7 +37,7 @@ pub struct FolderQuery {
 
 /// GET /places
 pub async fn do_places<B: Browse>(b: &B) -> Result<Json<Places>, Problem> {
-    Ok(Json(listing::all_places(b, &listing::MOUNTS).await?))
+    Ok(Json(listing::places(&b.places().await?)))
 }
 
 /// GET /folder

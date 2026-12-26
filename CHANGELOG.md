@@ -5,6 +5,7 @@ What changed in WittyIntegratedFileBrowser, newest first. What changed before it
 
 ## Unreleased
 
+- **The drives are the server's own list**, the same as in its folder chooser, each once. The module no longer looks for more by itself.
 - **The store text says what the module brings now:** choosing folders by clicking, and the web app's file manager.
 - **Server folders is no longer in any menu.** Settings, Files does the same and more. The "Server drives and space" row still opens the drives' folders.
 - **The folder window works with a remote on a TV**, larger and with a clear focus: OK opens a folder, Right ticks it. On a phone, everything in it is large enough for a finger.

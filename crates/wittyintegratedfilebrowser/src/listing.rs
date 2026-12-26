@@ -100,46 +100,6 @@ pub async fn list<B: Browse>(b: &B, path: &str, hidden: bool, max: usize, guide:
     Ok(Listing { path: at, parent, sep, entries, counts, truncated, note: None, access: None })
 }
 
-/// Where other volumes are mounted on Linux and macOS, and how many folders down they are: under
-/// `/run/media` there is a folder for each user first.
-pub const MOUNTS: [(&str, usize); 4] = [("/media", 1), ("/mnt", 1), ("/Volumes", 1), ("/run/media", 2)];
-
-/// The folders `deep` levels under `base`; one that isn't there or can't be read holds none.
-async fn folders_under<B: Browse>(b: &B, base: &str, deep: usize) -> Vec<String> {
-    let mut at = vec![base.to_owned()];
-    for _ in 0..deep {
-        let mut below = Vec::new();
-        for path in at {
-            let q = ListFolderParams { path, limit: Some(PAGE), ..Default::default() };
-            if let Ok(f) = b.folder(q).await {
-                below.extend(f.entries.into_iter().filter(|e| e.dir).map(|e| e.path));
-            }
-        }
-        at = below;
-    }
-    at
-}
-
-/// The places of the window: what the host says, and, on a computer with a `/` (Linux and macOS), the
-/// folders under `mounts` it doesn't count as drives, as a folder mounted into a container often is.
-pub async fn all_places<B: Browse>(b: &B, mounts: &[(&str, usize)]) -> Result<Places, Problem> {
-    let mut all = places(&b.places().await?);
-    if !all.places.iter().any(|p| p.path == "/") {
-        return Ok(all);
-    }
-    let mut at = all.places.iter().take_while(|p| p.group == "drives").count();
-    for &(base, deep) in mounts {
-        for path in folders_under(b, base, deep).await {
-            if !all.places.iter().any(|p| p.path == path) {
-                let place = Place { name: paths::drive_name(&path), path, group: "drives".into(), ..Place::default() };
-                all.places.insert(at, place);
-                at += 1;
-            }
-        }
-    }
-    Ok(all)
-}
-
 /// The drives and the usual folders, in the shape of the window's places: the drives first, then the
 /// folders, each with a name. A drive's label is kept when it says more than the name.
 pub fn places(from: &witty::host::Places) -> Places {

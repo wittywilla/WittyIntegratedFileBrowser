@@ -924,7 +924,7 @@ fn screens() -> Value {
 }
 
 /// Go `TestSDUIFile` and `TestServerReadsIt`, as far as there is a validator here: the file says the page, the
-/// menu entry, the preset and the two sources, and what it names is what the module answers. (That the file
+/// preset and the two sources, and what it names is what the module answers. (That the file
 /// matches the screens schema is `witty screens check`'s.)
 #[test]
 fn screens_file_names_what_the_module_answers() {
@@ -933,14 +933,9 @@ fn screens_file_names_what_the_module_answers() {
     let pages = s["pages"].as_array().unwrap();
     assert_eq!((pages.len(), pages[0]["id"].as_str(), pages[0]["title"].as_str()), (1, Some(sources::PAGE), Some("Server folders")));
     assert_eq!(pages[0]["kind"], "custom");
-    assert!(s.get("navigation").is_none(), "the page is in Settings, not in the main menu");
+    assert!(s.get("navigation").is_none(), "the page is in no menu");
     let manifest: Value = serde_json::from_str(include_str!("../../../witty.json")).unwrap();
-    let entry = &manifest["extends"]["menus"][0];
-    assert_eq!(
-        (entry["menu"].as_str(), entry["admin"].as_bool(), entry["run"]["page"].as_str()),
-        (Some("admin"), Some(true), Some(sources::PAGE)),
-        "an entry of Settings for administrators"
-    );
+    assert!(manifest.get("extends").is_none(), "no menu entry: the web app's Settings, Files is the way in");
     let types: Vec<_> = s["sources"].as_array().unwrap().iter().map(|x| x["type"].as_str().unwrap()).collect();
     assert_eq!(types, [named(SOURCE_PLACES), named(SOURCE_FOLDER)]);
     let sections = pages[0]["sections"].as_array().unwrap();
@@ -1007,7 +1002,7 @@ fn manifest_matches_the_program() {
         (Some("dialog"), Some("folders"), Some("Browse folders"), Some(false))
     );
     // It claims no data, no jobs and no events of its own; its one setting is each person's recent folders.
-    for k in ["data", "events", "provides", "uses"] {
+    for k in ["data", "events", "extends", "provides", "uses"] {
         assert!(m.get(k).is_none(), "{k}");
     }
     assert_eq!(m["settings"], "settings.json");
@@ -1015,7 +1010,6 @@ fn manifest_matches_the_program() {
     let props = settings["properties"].as_object().unwrap();
     assert_eq!(props.keys().collect::<Vec<_>>(), ["recent"]);
     assert_eq!((props["recent"]["x-witty-scope"].as_str(), props["recent"]["maxItems"].as_i64()), (Some("person"), Some(8)));
-    assert_eq!(m["extends"].as_object().unwrap().keys().collect::<Vec<_>>(), ["menus"]);
     // Its routes document names the routes the window calls, for administrators.
     let api: Value = serde_json::from_str(include_str!("../../../api.json")).unwrap();
     let ops: Vec<(String, String)> = api["paths"]

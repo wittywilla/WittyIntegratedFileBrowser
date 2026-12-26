@@ -39,6 +39,20 @@
   },
   "routes": "api.json",
   "settings": "settings.json",
+  "extends": {
+    "menus": [
+      {
+        "id": "wittyintegratedfilebrowser",
+        "menu": "admin",
+        "label": "Server folders",
+        "icon": "folder",
+        "admin": true,
+        "run": {
+          "page": "wittyintegratedfilebrowser"
+        }
+      }
+    ]
+  },
   "ui": {
     "documents": [
       "screens.json"

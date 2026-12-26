@@ -933,15 +933,14 @@ fn screens_file_names_what_the_module_answers() {
     let pages = s["pages"].as_array().unwrap();
     assert_eq!((pages.len(), pages[0]["id"].as_str(), pages[0]["title"].as_str()), (1, Some(sources::PAGE), Some("Server folders")));
     assert_eq!(pages[0]["kind"], "custom");
-    let nav = s["navigation"].as_array().unwrap();
+    assert!(s.get("navigation").is_none(), "the page is in Settings, not in the main menu");
+    let manifest: Value = serde_json::from_str(include_str!("../../../witty.json")).unwrap();
+    let entry = &manifest["extends"]["menus"][0];
     assert_eq!(
-        (nav.len(), nav[0]["page"].as_str(), nav[0]["when"]["admin"].as_bool()),
-        (1, Some(sources::PAGE), Some(true)),
-        "a menu entry for administrators"
+        (entry["menu"].as_str(), entry["admin"].as_bool(), entry["run"]["page"].as_str()),
+        (Some("admin"), Some(true), Some(sources::PAGE)),
+        "an entry of Settings for administrators"
     );
-    for form in ["phone", "tablet", "tv", "desktop", "web"] {
-        assert_eq!(nav[0]["placement"][form], "more", "under More on {form}");
-    }
     let types: Vec<_> = s["sources"].as_array().unwrap().iter().map(|x| x["type"].as_str().unwrap()).collect();
     assert_eq!(types, [named(SOURCE_PLACES), named(SOURCE_FOLDER)]);
     let sections = pages[0]["sections"].as_array().unwrap();
@@ -1016,7 +1015,7 @@ fn manifest_matches_the_program() {
     let props = settings["properties"].as_object().unwrap();
     assert_eq!(props.keys().collect::<Vec<_>>(), ["recent"]);
     assert_eq!((props["recent"]["x-witty-scope"].as_str(), props["recent"]["maxItems"].as_i64()), (Some("person"), Some(8)));
-    assert!(m["extends"].is_null());
+    assert_eq!(m["extends"].as_object().unwrap().keys().collect::<Vec<_>>(), ["menus"]);
     // Its routes document names the routes the window calls, for administrators.
     let api: Value = serde_json::from_str(include_str!("../../../api.json")).unwrap();
     let ops: Vec<(String, String)> = api["paths"]

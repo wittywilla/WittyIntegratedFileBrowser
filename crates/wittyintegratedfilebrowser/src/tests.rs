@@ -934,7 +934,8 @@ fn screens_file_names_what_the_module_answers() {
     assert_eq!((pages.len(), pages[0]["id"].as_str(), pages[0]["title"].as_str()), (1, Some(sources::PAGE), Some("Server folders")));
     assert_eq!(pages[0]["kind"], "custom");
     assert!(s.get("navigation").is_none(), "the page is in Settings, not in the main menu");
-    let entry = &file("witty.json")["extends"]["menus"][0];
+    let manifest: Value = serde_json::from_str(include_str!("../../../witty.json")).unwrap();
+    let entry = &manifest["extends"]["menus"][0];
     assert_eq!(
         (entry["menu"].as_str(), entry["admin"].as_bool(), entry["run"]["page"].as_str()),
         (Some("admin"), Some(true), Some(sources::PAGE)),

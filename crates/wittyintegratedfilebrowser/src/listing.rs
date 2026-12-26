@@ -110,7 +110,7 @@ async fn folders_under<B: Browse>(b: &B, base: &str, deep: usize) -> Vec<String>
     for _ in 0..deep {
         let mut below = Vec::new();
         for path in at {
-            let q = ListFolderParams { path, limit: Some(i64::from(PAGE)), ..Default::default() };
+            let q = ListFolderParams { path, limit: Some(PAGE), ..Default::default() };
             if let Ok(f) = b.folder(q).await {
                 below.extend(f.entries.into_iter().filter(|e| e.dir).map(|e| e.path));
             }

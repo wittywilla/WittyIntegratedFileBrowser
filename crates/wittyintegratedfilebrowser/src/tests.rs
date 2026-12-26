@@ -1015,7 +1015,7 @@ fn manifest_matches_the_program() {
     let props = settings["properties"].as_object().unwrap();
     assert_eq!(props.keys().collect::<Vec<_>>(), ["recent"]);
     assert_eq!((props["recent"]["x-witty-scope"].as_str(), props["recent"]["maxItems"].as_i64()), (Some("person"), Some(8)));
-    assert!(m["extends"].is_null());
+    assert_eq!(m["extends"].as_object().map(|e| e.keys().collect::<Vec<_>>()), Some(vec!["menus"]));
     // Its routes document names the routes the window calls, for administrators.
     let api: Value = serde_json::from_str(include_str!("../../../api.json")).unwrap();
     let ops: Vec<(String, String)> = api["paths"]

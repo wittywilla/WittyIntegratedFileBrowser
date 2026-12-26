@@ -6,7 +6,7 @@ What changed in WittyIntegratedFileBrowser, newest first. What changed before it
 ## Unreleased
 
 - **The store text says what the module brings now:** choosing folders by clicking, and the web app's file manager.
-- **Server folders is in Settings**, for administrators, and no longer in the main menu.
+- **Server folders is no longer in any menu.** Settings, Files does the same and more. The "Server drives and space" row still opens the drives' folders.
 - **The folder window works with a remote on a TV**, larger and with a clear focus: OK opens a folder, Right ticks it. On a phone, everything in it is large enough for a finger.
 - **The folder window follows the look**: its colors, corners and font are the look's, where it was always dark.
 - **Escape and Back leave the folder window.** In the path box, Escape only stops typing.
